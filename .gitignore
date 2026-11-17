@@ -1,0 +1,35 @@
+# Executáveis
+md
+md_prof
+
+# Ficheiros objeto e binários
+*.o
+*.a
+*.so
+
+# Ficheiros de saída da simulação e dados temporários
+*.dat
+*.xyz
+*.out
+*.err
+trajectory.xyz
+output.dat
+average.dat
+
+# Profiling
+perf.data*
+gmon.out
+
+# Logs do SLURM
+slurm-*.out
+slurm-*.err
+bench_*.out
+bench_*.err
+run_*.out
+run_*.err
+
+# Ficheiros do sistema operativo e editores
+.DS_Store
+*.swp
+*~
+*.Zone.Identifier
