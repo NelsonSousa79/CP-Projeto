@@ -74,6 +74,6 @@ Compara `average.dat` e `output.dat` calculando o erro absoluto e relativo.
 ## 📦 Empacotamento para Submissão
 Quando o código e o relatório estiverem prontos:
 ```bash
-./scripts/package_submission.sh pgXXXXX_pgYYYYY caminho/relatorio.pdf
+./scripts/package_submission.sh pg64010_pg63948 caminho/relatorio.pdf
 ```
-Gera o ficheiro `pgXXXXX_pgYYYYY.zip` com a estrutura estritamente requerida.
+Gera o ficheiro `pg64010_pg63948.zip` com a estrutura estritamente requerida.

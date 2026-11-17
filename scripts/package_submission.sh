@@ -2,24 +2,31 @@
 # Script de empacotamento da entrega final para o E1
 # Garante que o ZIP respeita todas as regras do enunciado.
 
-if [ -z "$1" ]; then
-    echo "Uso: ./scripts/package_submission.sh pgXXXXX_pgYYYYY [caminho_do_relatorio.pdf]"
-    exit 1
-fi
-
-GROUP_ID="$1"
+GROUP_ID="${1:-pg64010_pg63948}"
 REPORT_PDF="$2"
 
 echo "=== A preparar entrega para o grupo: $GROUP_ID ==="
+
+SOURCE_FOLDER="$GROUP_ID"
+if [ ! -d "$SOURCE_FOLDER" ]; then
+    # Tentar ordem inversa se existir
+    ALT_FOLDER="pg63948_pg64010"
+    if [ -d "$ALT_FOLDER" ]; then
+        SOURCE_FOLDER="$ALT_FOLDER"
+    else
+        echo "ERRO: Diretório fonte '$SOURCE_FOLDER' não encontrado!"
+        exit 1
+    fi
+fi
 
 STAGING_DIR="/tmp/$GROUP_ID"
 rm -rf "$STAGING_DIR"
 mkdir -p "$STAGING_DIR/src"
 
-# Copiar Makefile e inputdata.txt
-cp pgXXXXX_pgYYYYY/Makefile "$STAGING_DIR/"
-cp pgXXXXX_pgYYYYY/inputdata.txt "$STAGING_DIR/"
-cp pgXXXXX_pgYYYYY/src/* "$STAGING_DIR/src/"
+# Copiar Makefile, inputdata.txt e código-fonte
+cp "$SOURCE_FOLDER/Makefile" "$STAGING_DIR/"
+cp "$SOURCE_FOLDER/inputdata.txt" "$STAGING_DIR/"
+cp "$SOURCE_FOLDER/src/"* "$STAGING_DIR/src/"
 
 # Copiar relatório PDF se fornecido
 if [ -n "$REPORT_PDF" ] && [ -f "$REPORT_PDF" ]; then
@@ -46,5 +53,5 @@ rm -rf "$STAGING_DIR"
 echo "=========================================="
 echo "ZIP criado com sucesso: $ZIP_NAME"
 echo "Conteúdo do ZIP:"
-unzip -l "$ZIP_NAME"
+unzip -l "$OLDPWD/$ZIP_NAME"
 echo "=========================================="
