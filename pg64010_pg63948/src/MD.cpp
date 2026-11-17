@@ -211,7 +211,11 @@ int main()
     
     scanf("%lf",&rho);
     
+#ifndef N_PARTICLES
     N = 5000;
+#else
+    N = N_PARTICLES;
+#endif
     Vol = N/(rho*NA);
     
     Vol /= VolFac;
