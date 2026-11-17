@@ -19,7 +19,7 @@ prof: $(SRC)MD.cpp
 
 # Limpeza de binários e ficheiros gerados pela simulação
 clean:
-	rm -f ./md ./md_prof *.dat *.xyz output.dat average.dat trajectory.xyz
+	rm -f ./md ./md_prof *.dat *.xyz *_output.txt *_average.txt *_traj.xyz
 
 # Número de threads OpenMP por defeito (48 cores no nó ARM da Deucalion)
 # O operador ?= permite substituir o valor via variável de ambiente (ex: OMP_NUM_THREADS=16 make run)

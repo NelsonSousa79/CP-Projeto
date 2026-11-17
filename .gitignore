@@ -12,9 +12,16 @@ md_prof
 *.xyz
 *.out
 *.err
+*_output.txt
+*_average.txt
+*_traj.xyz
 trajectory.xyz
 output.dat
 average.dat
+
+# Permitir a pasta de referência da baseline
+!baseline_seq/
+!baseline_seq/*
 
 # Profiling
 perf.data*
