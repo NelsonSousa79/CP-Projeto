@@ -1,131 +1,87 @@
 # Relatório Consolidado de Atividades — Elemento 1 (E1)
 **Projeto de Computação Paralela 2026/2027 — MEI (Universidade do Minho)**  
 **Estudante:** Nelson Sousa (`pg64010`) | **Colega (E2):** `pg63948`  
-**Data:** 17 de Novembro de 2026  
+**Data:** 18 de Novembro de 2026  
+**Ambiente Alvo Oficial:** Cluster Deucalion (Nós ARM A64FX de 48 núcleos, GCC/15.2.0)  
 **Repositório GitHub:** `https://github.com/NelsonSousa79/CP-Projeto.git`
 
 ---
 
 ## 1. Visão Geral do Papel do Elemento 1
 
-O Elemento 1 é responsável pela **infraestrutura comum, protocolo de medição, validação independente da simulação física, análise de hotspots (profiling) e estudo de escalabilidade na Deucalion (ARM A64FX)**. 
-
-O trabalho inicial dividiu-se em duas etapas essenciais que já se encontram **100% concluídas**:
-- **Parte 1:** Preparação da infraestrutura, repositório Git, `Makefile`, scripts SLURM e baseline de validação física (*ground truth*).
-- **Parte 2:** Profiling da simulação sequencial (Passo *i* do enunciado), caracterização dos gargalos e estimativa teórica via Lei de Amdahl.
-
----
-
-## 2. Parte 1 — Infraestrutura, Compilação e Validação
-
-### 2.1 Repositório Git e Fluxo de Trabalho
-- **Inicialização e Autoria:** Repositório Git configurado e ligado ao GitHub remoto com autoria associada a `Nelson Sousa <nelsondanielsousa79@gmail.com>`.
-- **Estratégia de Branches:**
-  - `main`: Código estável, validado e pronto a submeter.
-  - `e1/infra-bench`: Ramo de trabalho do Elemento 1 (scripts, benchmarks, profiling).
-  - `e2/openmp-opt`: Ramo de trabalho do Elemento 2 (otimizações de código e OpenMP em `src/`).
-- **Proteção do Repositório (`.gitignore`):** Ignora binários (`md`, `md_prof`), logs do SLURM (`slurm-*.out`, `bench_*.out`), dados de profiling (`perf.data*`, `gmon.out`) e saídas volumosas da simulação (`*.xyz`, `*.dat`, `*_output.txt`). A pasta `baseline_seq/` foi explicitamente protegida para garantir a referência partilhada.
-
-### 2.2 Estrutura da Pasta de Submissão (`pg64010_pg63948/`)
-A pasta do projeto foi formalmente renomeada com os identificadores dos dois alunos conforme as regras de entrega do enunciado:
-```text
-pg64010_pg63948/
-├── Makefile
-├── inputdata.txt
-└── src/
-    └── MD.cpp
-```
-
-### 2.3 `Makefile` Único (Aprimorado a partir do Anexo B)
-Ficheiro localizado em `pg64010_pg63948/Makefile`:
-- **Dependência estrita:** O alvo `run` depende formalmente de `md` (`run: md`).
-- **Flags de produção:** `CFLAGS = -O3 -march=native -fopenmp` (com ligação matemática `-lm`).
-- **Alvo para Profiling:** `make prof` compila `md_prof` com `-g -fno-omit-frame-pointer` sem penalizar a build padrão.
-- **Gestão dinâmica de threads:** `export OMP_NUM_THREADS ?= 48`, permitindo substituição externa (ex: `OMP_NUM_THREADS=8 make run`).
-- **Alvo `clean` robusto:** Remove executáveis e ficheiros de saída gerados (`*_output.txt`, `*_average.txt`, `*_traj.xyz`).
-
-### 2.4 Scripts SLURM e Automação na Deucalion (`scripts/`)
-1. `scripts/job_arm.sh`: Execução batch nos nós ARM A64FX (`#SBATCH -A f202500010hpcvlabuminhoa`, `#SBATCH -p normal-arm`, 48 CPUs).
-2. `scripts/benchmark_arm.sh`: Bateria de testes de escalabilidade forte ($p \in \{1, 2, 4, 8, 12, 16, 24, 32, 48\}$ threads com 5 repetições cada), calculando mediana e gerando CSV pronto para gráficos.
-3. `scripts/profile_arm.sh`: Script de amostragem com `perf record` para extração de eventos de hardware e call-graphs no nó ARM.
-4. `scripts/package_submission.sh`: Script de validação e criação do ficheiro `pg64010_pg63948.zip`, garantindo que nenhum binário ou ficheiro proibido é empacotado.
-
-### 2.5 Baseline Sequencial e Ground Truth Físico
-- Executada a simulação completa ($N=5000$ partículas, 200 passos temporais) no código sequencial original.
-- **Tempo medido:** `3m 44.31s`.
-- Ficheiros de referência guardados em `baseline_seq/` (`cp_average.txt`, `cp_output.txt`, `cp_traj.xyz`).
-  - Temperatura Média: $131.45506\text{ K}$
-  - Pressão Média: $1.31001 \times 10^8\text{ Pa}$
-  - Energia Total Inicial: $-40383.026\text{ n.u.}$
-- **Script de Validação:** `scripts/validate.py` compara automaticamente qualquer versão de teste com a baseline e valida desvios numéricos:
-  ```bash
-  python3 scripts/validate.py baseline_seq pg64010_pg63948
-  # Saída: RESULTADO: VALIDAÇÃO APROVADA ✅
-  ```
+O Elemento 1 é responsável por:
+1. **Infraestrutura experimental comum:** Repositório Git, estrutura formal de entrega, `Makefile` otimizado e scripts de automação SLURM para a Deucalion.
+2. **Profiling inicial rigoroso:** Identificação baseada em evidência empírica dos hotspots de computação e modelação teórica de escalabilidade (Lei de Amdahl).
+3. **Validação física independente:** Controlo de integridade numérica da simulação física para garantir ausência de desvios e *data races*.
+4. **Campanha de escalabilidade forte:** Medição de tempos, speedup e eficiência de 1 a 48 threads na Deucalion, e redação das secções quantitativas do relatório IEEE de 2 páginas.
 
 ---
 
-## 3. Parte 2 — Profiling Inicial e Análise de Hotspots (Passo *i*)
+## 2. Parte 1 — Infraestrutura, Makefile e Scripts SLURM (100% Concluída)
 
-### 3.1 Identificação dos Hotspots
-A simulação foi analisada com o `gprof` recorrendo à parametrização condicional de partículas (`#ifndef N_PARTICLES`). 
+### 2.1 Repositório Git e Estrutura de Entrega
+- Repositório Git configurado com autoria de commits associada a `Nelson Sousa <nelsondanielsousa79@gmail.com>`.
+- Branches estruturadas:
+  - `main`: Código estável e validado para a entrega.
+  - `e1/infra-bench`: Ramo de infraestrutura, profiling e benchmarks (E1).
+  - `e2/openmp-opt`: Ramo de desenvolvimento OpenMP e otimizações de código (E2).
+- Pasta oficial renomeada com a identificação dos dois elementos: `pg64010_pg63948/`.
 
-Os resultados revelaram que **95.75% do tempo computacional total é absorvido por apenas duas funções**:
+### 2.2 `Makefile` Único (Conforme Anexo B do Enunciado)
+Localizado em `pg64010_pg63948/Makefile`:
+- **Alvo `run` dependente de `md`:** Garante que a compilação ocorre automaticamente se o binário não existir.
+- **Flags de produção ARM:** `CFLAGS = -O3 -march=native -fopenmp` e `-lm`.
+- **Target `prof`:** Compilação com `-g -fno-omit-frame-pointer` para profiling detalhado.
+- **Definição flexível de threads:** `export OMP_NUM_THREADS ?= 48`, permitindo sobreposição via terminal.
+- **Alvo `clean`:** Limpeza de binários e de todos os ficheiros de saída gerados (`*_output.txt`, `*_average.txt`, `*_traj.xyz`).
 
-| Função | Chamadas | % Tempo Total | Complexidade | Diagnóstico do Gargalo |
-| :--- | :---: | :---: | :---: | :--- |
-| **`Potential()`** | 201 | **67.92%** | $O(N^2)$ | Ciclo $N \times N$ redundante (duplicação de pares) + chamadas lentas a `pow(quot, 12.)` e `pow(quot, 6.)`. |
-| **`computeAccelerations()`** | 202 | **27.83%** | $O(N^2)$ | Ciclo triangular de pares com cálculo de forças de Lennard-Jones via `pow()` e escritas concorrentes em $a[i]$ e $a[j]$. |
-| **Overhead (`_init`)** | — | 4.25% | — | Inicialização de bibliotecas de sistema. |
-| **`VelocityVerlet()`** | 201 | **< 0.01%** | $O(N)$ | Atualização de posições e colisões elásticas com paredes. |
-| **`Kinetic()`** | 201 | **< 0.01%** | $O(N)$ | Redução da energia cinética das partículas. |
-| **`MeanSquaredVelocity()`** | 201 | **< 0.01%** | $O(N)$ | Média das velocidades quadráticas. |
-
-### 3.2 Implicações e Recomendações para o Elemento 2 (E2)
-1. **Otimização Crítica em `Potential()`:**
-   - Explorar a simetria da interação ($V_{ij} = V_{ji}$) reduzindo o ciclo para triangular ($j = i+1 \dots N-1$) e multiplicando por 2 no fim (corta 50% das operações).
-   - Eliminar os `pow()` lentos através de multiplicações explícitas (`q2 = q*q`, `q6 = q2*q2*q2`, `q12 = q6*q6`).
-   - Paralelizar com `#pragma omp parallel for reduction(+:Pot)`.
-2. **Paralelização em `computeAccelerations()`:**
-   - Substituir `pow(rSqd, -7)` e `-4` por cálculo de inversos.
-   - Resolver o conflito de concorrência nos acumuladores de força através de buffers privados por thread (privatização) em vez de diretivas `critical` (que destruiriam o paralelismo).
-3. **Lei de Amdahl:**
-   - Fração paralelizável inicial: $f \approx 0.9575$.
-   - Speedup teórico máximo com 48 threads (sem otimizar o resto): $S(48) \approx 16.0\times$.
-   - Ao paralelizar também as rotinas $O(N)$, a fração atinge $f > 0.995$, permitindo speedups teóricos superiores a $35\times$ na Deucalion.
-
-O documento formal detalhado encontra-se registado em `profiling/relatorio_profiling.md`.
+### 2.3 Scripts de Automação para a Deucalion (`scripts/`)
+- `scripts/job_arm.sh`: Execução batch no nó de computação ARM da Deucalion (`normal-arm`, conta `f202500010hpcvlabuminhoa`, 48 CPUs).
+- `scripts/benchmark_arm.sh`: Bateria de testes de escalabilidade forte ($p \in \{1, 2, 4, 8, 12, 16, 24, 32, 48\}$ threads, 5 repetições) com exportação automática para CSV.
+- `scripts/profile_arm.sh`: Script de amostragem por eventos de hardware com `perf` no nó ARM.
+- `scripts/validate.py`: Script de controlo de integridade numérica (compara `cp_average.txt` e `cp_output.txt` com tolerâncias numéricas rigorosas).
+- `scripts/package_submission.sh`: Script de validação e geração do arquivo final `pg64010_pg63948.zip`.
 
 ---
 
-## 4. Estado da Ligação à Deucalion
+## 3. Parte 2 — Profiling Inicial no Cluster Deucalion (Passo *i* do Enunciado)
 
-- **Chave SSH:** A chave pública do teu computador (`C:\Users\nelso\.ssh\id_ed25519.pub`) foi atualizada no Portal de Utilizador da Deucalion (`mei.2026.pg64010`).
-- **Sincronização:** O portal indica que o ciclo de propagação para os nós de login (`ln01`) pode demorar até 1 hora.
-- Assim que o ciclo terminar, o comando de acesso no PowerShell/WSL é:
-  ```bash
-  ssh mei.2026.pg64010@ln01.deucalion.macc.fccn.pt
-  ```
+### 3.1 Metodologia Experimental e Resultados no ARM A64FX
+A medição de profiling foi executada diretamente num nó de computação ARM da Deucalion (`cna0044`), recorrendo à ferramenta `perf` (amostragem em hardware com `cycles`, analisando ~67 mil milhões de ciclos de relógio).
+
+Os dados recolhidos pelo `perf` comprovaram que:
+1. **Quase a totalidade da execução (99.68%) está concentrada em 2 funções:**
+   - **`Potential()`** absorve **66.84%** dos ciclos de CPU.
+   - **`computeAccelerations()`** absorve **32.84%** dos ciclos de CPU.
+   - Todas as restantes funções (`VelocityVerlet`, `Kinetic`, `MeanSquaredVelocity`) pesam conjuntamente menos de **0.32%**.
+2. **A função `__pow()` da biblioteca matemática (`libm`) é o gargalo dominante absoluto:**
+   - **95.3% de todo o tempo da simulação** é gasto a calcular potências em software (`__pow_finite` / `__exp1`).
+   - No chip Fujitsu A64FX (1.8 GHz a 2.0 GHz), a inexistência de instrução de hardware para potências arbitrárias faz com que a simulação sequencial de $N=5000$ partículas demore mais de 1 hora sem otimizações.
+
+### 3.2 Tabela de Hotspots e Grafo de Chamadas (`perf`)
+
+| Função / Símbolo | % Ciclos CPU | Complexidade | Diagnóstico do Gargalo |
+| :--- | :---: | :---: | :--- |
+| **`Potential()`** | **66.84%** | $O(N^2)$ | Ciclo retangular $N \times N$ redundante + 63.34% do tempo em `__pow`. |
+| **`computeAccelerations()`** | **32.84%** | $O(N^2)$ | Ciclo triangular $\frac{N(N-1)}{2}$ + 31.96% do tempo em `__pow`. |
+| **`VelocityVerlet()`** | **0.09%** | $O(N)$ | Atualização de posições e paredes elásticas. |
+| **`Kinetic()` / `MeanSquaredVelocity()`** | **< 0.05%** | $O(N)$ | Inlined pelo GCC `-O3`. |
+| **Overhead de Sistema** | **0.18%** | — | `__libc_start_main`. |
+
+### 3.3 Modelação Teórica pela Lei de Amdahl (Valores Reais e Corrigidos)
+Com a fração paralelizável real comprovada pelo `perf`:
+$$f = 0.6684 + 0.3284 = 0.9968 \quad (99.68\%)$$
+
+Para os 48 núcleos de computação da Deucalion:
+$$S(48) = \frac{1}{(1 - 0.9968) + \frac{0.9968}{48}} \approx \mathbf{41.73\times}$$
+
+- **Eficiência teórica com 48 cores:** $E(48) \approx \mathbf{86.9\%}$.
+- Como a fração estritamente sequencial é de apenas $s \approx 0.32\%$, o código tem um potencial de escalabilidade forte excecional, permitindo atingir ganhos muito elevados no Deucalion.
 
 ---
 
-## 5. Próximos Passos no Projeto
+## 4. Recomendações Estratégicas para o Elemento 2 (E2)
 
-```
-   [E1: Partes 1 e 2 Concluídas]
-                 │
-                 ▼
-     [E2: Otimização Sequencial] ────► Remove pow() e simplifica Potential()
-                 │
-                 ▼
-     [E1: Validação Intermédia] ─────► Corre validate.py na versão do E2
-                 │
-                 ▼
-      [E2: Implementação OpenMP] ────► Adiciona diretivas e buffers privados
-                 │
-                 ▼
-     [E1: Benchmarks na Deucalion] ──► Submete benchmark_arm.sh (1..48 threads)
-                 │
-                 ▼
-     [E1 + E2: Relatório IEEE Final] ─► Gráficos de Speedup/Eficiência + Entrega ZIP
-```
+1. **Eliminar `pow()` e `sqrt()`:** Reexpressar as forças de Lennard-Jones e a energia potencial com recurso a multiplicações sucessivas de $1/r^2$ (`inv2 = 1.0/r2; inv4 = inv2*inv2; inv6 = inv4*inv2; inv12 = inv6*inv6;`). Esta alteração matemática acelera o código sequencial em mais de **$15\times$** no ARM.
+2. **Fusão de Ciclos (`Potential` + `computeAccelerations`):** Como ambas as rotinas operam sobre as mesmas distâncias interpartículas, o cálculo da energia potencial pode ser realizado dentro do mesmo ciclo de forças, **eliminando integralmente os 66.84% de tempo de `Potential()`**.
+3. **Paralelização OpenMP com Redução de Arrays:** Tratar as dependências de escrita nos vetores de aceleração $a[i]$ e $a[j]$ recorrendo a buffers privados por thread combinados no fim do passo temporal (ou `reduction(+: a[:N][:3])`), evitando bloqueios `critical` ou atómicos lentos.

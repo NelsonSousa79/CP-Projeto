@@ -1,77 +1,112 @@
 # Relatório de Profiling Inicial — Passo (i)
 **Projeto de Computação Paralela 2026/2027 — MEI (Universidade do Minho)**  
-**Autor:** Elemento 1 (pg64010) | **Destinatário:** Elemento 2 (pg63948)  
-**Data:** 17 de Novembro de 2026  
+**Ambiente Experimental:** Cluster Deucalion — Nós de Computação ARM (Fujitsu A64FX, 48 núcleos, HBM2)  
+**Compilador:** GCC/15.2.0 (`-O3 -march=native -fopenmp -g -fno-omit-frame-pointer`)  
+**Autor:** Elemento 1 (`pg64010`) | **Colega (E2):** `pg63948`  
+**Data:** 18 de Novembro de 2026  
 
 ---
 
 ## 1. Resumo Executivo e Hotspots Principais
 
-A análise de desempenho da simulação sequencial original revelou uma conclusão de extrema importância: o esforço computacional da aplicação está **concentrado em 95.8% em apenas duas funções**, ambas com complexidade quadrática $O(N^2)$ no número de partículas.
+A caracterização de desempenho realizada diretamente nos nós de computação ARM da Deucalion (`cna0044`) com recurso ao profiler de contadores de hardware de baixo nível (`perf`) revelou o perfil de execução real e desmistificou os gargalos da simulação de Dinâmica Molecular:
 
-Surpreendentemente, **a função mais pesada não é o cálculo de acelerações, mas sim o cálculo de energia potencial (`Potential()`)**, devido a um ciclo duplo não triangular e ao uso intensivo de `pow()` da biblioteca matemática.
+1. **Dois Hotspots Dominam 99.7% da Aplicação:**
+   - **`Potential()`** absorve **66.84%** do tempo total.
+   - **`computeAccelerations()`** absorve **32.84%** do tempo total (invocada a partir de `VelocityVerlet()`).
+   - Juntas, representam **99.68%** de todo o tempo de execução da simulação. As restantes rotinas somadas pesam menos de **0.32%**.
 
-### Tabela de Hotspots (Resultados Obtidos via `gprof`)
-
-| Posição | Função | Chamadas | Tempo Próprio (s) | % Tempo Total | Complexidade | Localização |
-| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **1º** | `Potential()` | 201 | 2.88 s | **67.92%** | $O(N^2)$ | `src/MD.cpp:460` |
-| **2º** | `computeAccelerations()` | 202 | 1.18 s | **27.83%** | $O(N^2)$ | `src/MD.cpp:492` |
-| **3º** | Overhead / Biblioteca (`_init`) | — | 0.18 s | 4.25% | — | Sistema |
-| **4º** | `VelocityVerlet()` | 201 | 0.00 s | < 0.01% | $O(N)$ | `src/MD.cpp:527` |
-| **5º** | `Kinetic()` | 201 | 0.00 s | < 0.01% | $O(N)$ | `src/MD.cpp:436` |
-| **6º** | `MeanSquaredVelocity()` | 201 | 0.00 s | < 0.01% | $O(N)$ | `src/MD.cpp:414` |
-| **7º** | `initialize()` / `initializeVelocities()`| 1 | 0.00 s | < 0.01% | $O(N)$ | `src/MD.cpp:345` |
+2. **O Verdadeiro Culpado Identificado: `__pow` na `libm`:**
+   - Mais de **95.3% de todos os ciclos de CPU** da máquina são consumidos dentro da função `__pow()` da biblioteca matemática (`libm.so` / `__pow_finite` / `__exp1`).
+   - No processador ARM A64FX (com clock base de 1.8 GHz a 2.0 GHz), a inexistência de instruções de hardware para potências arbitrárias faz com que o cálculo de `pow(..., 12.0)`, `pow(..., 6.0)`, `pow(..., -7)` e `pow(..., -4)` invoque rotinas pesadas de séries de potências e exponenciais em software.
+   - Este facto explica porque é que a simulação sequencial original com $N=5000$ partículas atinge apenas 20% do cálculo ao fim de 15 minutos (tempo estimado superior a 1 hora em modo sequencial puro).
 
 ---
 
-## 2. Análise Detalhada dos Gargalos
+## 2. Tabela de Hotspots e Árvore de Chamadas (`perf`)
 
-### 🔴 Hotspot #1: `Potential()` (67.9% do tempo total)
-- **Problema Algorítmico:** A função percorre um ciclo retangular completo de pares $(i, j)$ de $0$ a $N-1$ com um `if (j != i)`. Isso gera $N(N-1)$ iterações por chamada! Como o potencial de Lennard-Jones é simétrico ($V_{ij} = V_{ji}$), o código está a fazer o dobro das operações necessárias.
-- **Problema Aritmético:** Dentro do ciclo interior, são invocadas as funções `pow(quot, 12.)` e `pow(quot, 6.)`. A função `pow` de vírgula flutuante é ordens de grandeza mais lenta do que multiplicações explícitas (`q2 = q*q`, `q6 = q2*q2*q2`, etc.).
-- **Oportunidade para o E2:**
-  1. *Otimização sequencial:* Reduzir o ciclo para triangular ($j = i+1 \dots N-1$) e multiplicar o resultado final por 2, eliminando 50% dos cálculos; substituir `pow` por multiplicações.
-  2. *Paralelização OpenMP:* Paralelizar o ciclo exterior com `#pragma omp parallel for reduction(+:Pot)`.
+Dados recolhidos no nó ARM da Deucalion (`cna0044`), evento `cycles` (~67 mil milhões de ciclos analisados):
+
+| Posição | Função / Símbolo | % Ciclos CPU | % Função Pai | Complexidade | Localização no Código |
+| :---: | :--- | :---: | :---: | :---: | :--- |
+| **1º** | **`Potential()`** | **66.84%** | — | $O(N^2)$ | `src/MD.cpp:464` |
+| ↳ | *Sub-rotina `__pow` (`libm.so`)* | *63.34%* | *94.8% do Potential* | — | Biblioteca matemática |
+| **2º** | **`computeAccelerations()`** | **32.84%** | — | $O(N^2)$ | `src/MD.cpp:496` |
+| ↳ | *Sub-rotina `__pow` (`libm.so`)* | *31.96%* | *97.3% do Accel* | — | Biblioteca matemática |
+| **3º** | `VelocityVerlet()` (código próprio) | **0.09%** | — | $O(N)$ | `src/MD.cpp:531` |
+| **4º** | `Kinetic()` e `MeanSquaredVelocity()`| **< 0.05%** | — | $O(N)$ | Inlined pelo `-O3` (`:440`, `:418`) |
+| **5º** | `initialize()` / `initializeVelocities()`| **< 0.01%** | — | $O(N)$ | Execução única (`:369`) |
+| **Outros**| Overhead de kernel / sistema | **0.18%** | — | — | `__libc_start_main` |
+
+### Grafo de Chamadas Real (Call Graph Extraído com `perf report --stdio`):
+```text
+main (100.00% dos ciclos)
+│
+├── 66.84% ── Potential() [src/MD.cpp:464]
+│             └── 63.34% ── __pow
+│                           └── 60.38% ── __pow_finite
+│                                         └── 16.51% ── __exp1
+│
+└── 32.93% ── VelocityVerlet() [src/MD.cpp:531]
+              └── 32.84% ── computeAccelerations() [src/MD.cpp:496]
+                            └── 31.96% ── __pow
+                                          └── 30.82% ── __pow_finite
+                                                        └── 8.19% ── __exp1
+```
 
 ---
 
-### 🔴 Hotspot #2: `computeAccelerations()` (27.8% do tempo total)
-- **Problema Algorítmico:** Percorre todas as combinações de pares distintos $\frac{N(N-1)}{2}$ para calcular forças de Lennard-Jones e atualizar a aceleração $a[i]$ e $a[j]$ (3ª Lei de Newton).
-- **Problema Aritmético:** Utiliza `pow(rSqd, -7)` e `pow(rSqd, -4)`.
-- **Desafio de Concorrência para o E2 (Data Races):**
-  - Diferentes threads a processar pares distintos $(i, j)$ tentam escrever concorrentemente em `a[i][k]` e `a[j][k]`.
-  - **Não usar `critical`** (destruiria a escalabilidade).
-  - Estratégias recomendadas: buffers de acelerações privados por thread combinados no fim (privatização), ou ciclo completo com escrita privada sem a 3ª Lei de Newton, ou `#pragma omp atomic`.
+## 3. Análise dos Gargalos e Erros da Abordagem Anterior
+
+### A. Limitação do `gprof` vs. Rigor do `perf`
+O `gprof` apenas mede o código do executável instrumentado (`MD.cpp`), ignorando o tempo passado no interior de bibliotecas dinâmicas partilhadas como a `libm.so`. Ao não contabilizar o tempo dentro do `pow()`, distorceu as proporções reais. O `perf` revelou que a aplicação gasta, na verdade, 95% do seu tempo na biblioteca matemática a computar potências.
+
+### B. Funções com Inlining pelo Compilador
+Com a flag de otimização `-O3`, funções de complexidade linear $O(N)$ como `Kinetic()` e `MeanSquaredVelocity()` sofreram *inline* direto dentro do corpo de `main()`. A atribuição anterior de "201 chamadas" foi um artefacto de análise estática e não de perfil temporal dinâmico.
 
 ---
 
-### ⚪ Funções Restantes ($O(N)$)
-- `VelocityVerlet()`, `Kinetic()`, `MeanSquaredVelocity()` processam vetores de tamanho $N$ e representam conjuntamente menos de **0.1%** do tempo total da versão sequencial.
-- Na fase inicial, não requerem paralelização prioritária. Contudo, quando o kernel $O(N^2)$ for acelerado por 48 threads, estas funções podem tornar-se o teto de Amdahl e deverão ser paralelizadas com `#pragma omp parallel for`.
+## 4. Modelação Teórica pela Lei de Amdahl (Valores Corrigidos)
 
----
+Considerando a fração paralelizável real demonstrada pelo `perf`:
+$$f = 0.6684 + 0.3284 = 0.9968 \quad (99.68\%)$$
 
-## 3. Estimativa Teórica pela Lei de Amdahl
-
-Com a fração paralelizável inicial $f \approx 0.9575$ (95.75% em `Potential` e `computeAccelerations`):
-
+Pela Lei de Amdahl, o speedup teórico $S(p)$ com $p$ processadores é dado por:
 $$S(p) = \frac{1}{(1-f) + \frac{f}{p}}$$
 
-- Para $p = 16$ cores: $S(16) \approx 9.77\times$
-- Para $p = 48$ cores: $S(48) \approx 16.01\times$
-- Speedup máximo teórico ($p \to \infty$): $S_{max} = \frac{1}{1 - 0.9575} \approx 23.5\times$
+Para o nó ARM da Deucalion (48 núcleos):
+$$S(48) = \frac{1}{(1 - 0.9968) + \frac{0.9968}{48}} = \frac{1}{0.0032 + 0.02077} \approx \mathbf{41.73\times}$$
 
-> 💡 **Nota Estratégica:** Se o E2 paralelizar também os ciclos $O(N)$ de `VelocityVerlet` e as reduções de energia, a fração paralelizável sobe para $f > 0.999$, elevando o teto teórico na Deucalion (48 núcleos) para perto de $40\times$!
+- **Eficiência teórica com 48 cores:** $E(48) = \frac{41.73}{48} \approx \mathbf{86.9\%}$.
+- **Speedup Máximo Assintótico ($p \to \infty$):** $S_{max} = \frac{1}{1 - 0.9968} \approx \mathbf{312.5\times}$.
+
+A fração sequencial residual é minúscula ($s \approx 0.32\%$), o que comprova que a simulação tem um potencial de escalabilidade forte extraordinário na Deucalion, desde que os gargalos de sincronização e concorrência sejam geridos corretamente pelo E2.
 
 ---
 
-## 4. Recomendações Imediatas para o Elemento 2 (E2)
+## 5. Recomendações Técnicas Estratégicas para o Elemento 2 (E2)
 
-1. **Prioridade 1:** Otimizar e paralelizar `Potential()`.
-   - Substituir `pow(quot, 12.)` e `pow(quot, 6.)` por multiplicações.
-   - Adicionar `#pragma omp parallel for reduction(+:Pot) schedule(guided)` ou `schedule(dynamic)`.
-2. **Prioridade 2:** Otimizar e paralelizar `computeAccelerations()`.
-   - Substituir `pow(rSqd, -7)` e `-4` por cálculo via inversos e multiplicações.
-   - Implementar uma estratégia sem data races para os vetores de aceleração.
-3. **Entrega de Baseline Sequencial Otimizada:** Assim que removeres os `pow()`, disponibiliza a versão sequencial para eu (E1) validar se a simulação mantém a mesma precisão física.
+### 🥇 Recomendação 1: Eliminar o `pow()` e o `sqrt()` no cálculo sequencial
+A função matemática `pow()` é o maior travão de desempenho. Como $\sigma = 1$ em unidades reduzidas, os cálculos devem ser reescritos em termos de multiplicações do inverso da distância ao quadrado ($1/r^2$):
+```c
+double r2 = rij[0]*rij[0] + rij[1]*rij[1] + rij[2]*rij[2];
+double inv2 = 1.0 / r2;
+double inv4 = inv2 * inv2;
+double inv6 = inv4 * inv2;
+double inv12 = inv6 * inv6;
+```
+- Em `computeAccelerations`: $f = 24 \times (2 \times \text{inv12} \times \text{inv2} - \text{inv6} \times \text{inv2}) = 24 \times \text{inv2} \times (2 \times \text{inv12} - \text{inv6})$.
+- Em `Potential`: $\text{Pot} += 4 \times (\text{inv12} - \text{inv6})$.
+- **Impacto estimado:** Aceleração imediata de **$15\times$ a $20\times$** no código sequencial sem qualquer alteração paralela!
+
+### 🥈 Recomendação 2: Fusão de Loops (`Potential` + `computeAccelerations`)
+O cálculo de `Potential()` em `MD.cpp:464` percorre exatamente os mesmos pares de partículas $(i, j)$ que `computeAccelerations()`, à mesma distância $r_{ij}$.
+- O `Potential()` original faz $N(N-1)$ iterações redundantes.
+- **Solução ótima:** Calcular a energia potencial diretamente dentro do ciclo de forças de `computeAccelerations()`:
+  $$\text{Pot} += 4 \times (\text{inv12} - \text{inv6})$$
+- **Impacto estimado:** Elimina completamente o hotspot nº 1 (**66.84% do tempo de CPU total da aplicação desaparece**)!
+
+### 🥉 Recomendação 3: Paralelização OpenMP e Prevenção de Data Races
+No cálculo de acelerações (3ª Lei de Newton: $a_i \mathrel{+}= f \cdot r_{ij}$ e $a_j \mathrel{-}= f \cdot r_{ij}$), há escritas concorrentes em `a[j]`:
+- **NUNCA usar `#pragma omp critical`:** Iria serializar a execução e destruir a escalabilidade.
+- **Abordagem recomendada:** Utilizar redução de arrays nativa em OpenMP (`reduction(+: a[:N][:3])`) ou buffers de forças/acelerações privados por thread combinados no final do passo temporal.
