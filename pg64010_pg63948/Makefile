@@ -11,6 +11,7 @@ PROF_FLAGS = -O3 -march=native -fopenmp -g -fno-omit-frame-pointer
 #   1 = ciclo triangular i<j + redução de arrays (por omissão)
 #   2 = ciclo completo j!=i por partícula
 #   3 = blocos por rondas ("calendário de campeonato")
+#   4 = como a 1, com redução manual em paralelo
 # Ex.: make md VARIANT=2   ou   VARIANT=2 sbatch scripts/benchmark_arm.sh
 VARIANT ?= 1
 

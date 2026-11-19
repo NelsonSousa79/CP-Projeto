@@ -69,6 +69,8 @@ double Epot;
 //    2 = ciclo completo j!=i por partícula (sem conflitos de escrita, 2x interações)
 //    3 = blocos por rondas ("calendário de campeonato"): metade das interações,
 //        sem buffers privados, com uma barreira por ronda
+//    4 = como a 1, mas com buffers próprios e redução manual em paralelo
+//        (cada thread soma uma fatia de a[] a partir de todos os buffers)
 #ifndef MD_VARIANT
 #define MD_VARIANT 1
 #endif
@@ -633,8 +635,80 @@ void computeAccelerations() {
         pot += blockSelf(2*tid+1, nb, n);
     }
     Epot = 8.0 * epsilon * pot;    // pares i<j -> 2 x 4 epsilon
+
+#elif MD_VARIANT == 4
+    // ---- Variante 4: V1 com redução manual em paralelo ----------------------------
+    // Na V1, a cláusula reduction(+:af[:3n]) junta as cópias privadas no fim do
+    // ciclo; com 48 threads esse passo pesa (Karp-Flatt cresce com p).
+    // Aqui cada thread acumula no seu buffer e, depois de uma barreira, cada thread
+    // soma UMA FATIA de a[] a partir de todos os buffers -> combinação em paralelo.
+    static double *abuf = NULL;          // nt buffers de 3*MAXPART doubles, reutilizados
+    static int abuf_threads = 0;
+    // stride múltiplo de 32 doubles = 256 B (linha de cache do A64FX): buffers
+    // de threads vizinhas nunca partilham uma linha de cache (sem false sharing)
+    const int stride = ((3*MAXPART + 31) / 32) * 32;
+#ifdef _OPENMP
+    const int maxt = omp_get_max_threads();
 #else
-#error "MD_VARIANT tem de ser 1, 2 ou 3"
+    const int maxt = 1;
+#endif
+    if (maxt > abuf_threads) {
+        free(abuf);
+        abuf = (double *) aligned_alloc(256, (size_t)maxt * stride * sizeof(double));
+        if (abuf == NULL) { fprintf(stderr, "Erro: sem memória para os buffers\n"); exit(1); }
+        abuf_threads = maxt;
+    }
+    double *af = &a[0][0];
+
+#pragma omp parallel default(none) shared(r, af, abuf, pot) firstprivate(n, stride)
+    {
+#ifdef _OPENMP
+        const int nt  = omp_get_num_threads();
+        const int tid = omp_get_thread_num();
+#else
+        const int nt = 1, tid = 0;
+#endif
+        double *my = abuf + (size_t)tid * stride;
+        // cada thread zera o SEU buffer (first-touch: fica na memória da sua CMG)
+        for (int k = 0; k < 3*n; k++) my[k] = 0.;
+
+        // schedule(dynamic): a iteração i tem n-1-i pares -> carga desigual
+#pragma omp for schedule(dynamic, 16) reduction(+:pot)
+        for (int i = 0; i < n-1; i++) {
+            const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
+            double axi = 0., ayi = 0., azi = 0.;
+            for (int j = i+1; j < n; j++) {
+                const double dx = xi - r[j][0];
+                const double dy = yi - r[j][1];
+                const double dz = zi - r[j][2];
+                const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
+                const double inv6 = inv2*inv2*inv2;
+                const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
+
+                axi += dx*f;  ayi += dy*f;  azi += dz*f;
+                my[3*j]   -= dx*f;
+                my[3*j+1] -= dy*f;
+                my[3*j+2] -= dz*f;
+
+                pot += inv6 * (inv6 - 1.0);
+            }
+            my[3*i]   += axi;
+            my[3*i+1] += ayi;
+            my[3*i+2] += azi;
+        }
+        // barreira implícita: todos os buffers estão completos
+
+        // combinação paralela: cada thread trata uma fatia contígua de a[]
+#pragma omp for schedule(static)
+        for (int k = 0; k < 3*n; k++) {
+            double s = 0.;
+            for (int t = 0; t < nt; t++) s += abuf[(size_t)t * stride + k];
+            af[k] = s;
+        }
+    }
+    Epot = 8.0 * epsilon * pot;    // 2 (pares ordenados) x 4 epsilon
+#else
+#error "MD_VARIANT tem de ser 1, 2, 3 ou 4"
 #endif
 }
 
