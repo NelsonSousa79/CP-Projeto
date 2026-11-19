@@ -1,0 +1,33 @@
+commit,node,config,variant,simd,flags,threads,rep,time_s,validation
+5462025,cna1209.deucalion.macc.fccn.pt,v4_nosimd,4,0,"-march=native",1,1,61.841,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_nosimd,4,0,"-march=native",48,1,1.419,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_nosimd,4,0,"-march=native",48,2,1.417,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_nosimd,4,0,"-march=native",48,3,1.418,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd,4,1,"-march=native",1,1,48.543,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd,4,1,"-march=native",48,1,1.138,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd,4,1,"-march=native",48,2,1.139,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd,4,1,"-march=native",48,3,1.137,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_sve512,4,1,"-march=native -msve-vector-bits=512",1,1,28.417,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_sve512,4,1,"-march=native -msve-vector-bits=512",48,1,0.734,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_sve512,4,1,"-march=native -msve-vector-bits=512",48,2,0.737,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_sve512,4,1,"-march=native -msve-vector-bits=512",48,3,0.736,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_a64fx,4,1,"-mcpu=a64fx",1,1,48.541,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_a64fx,4,1,"-mcpu=a64fx",48,1,1.148,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_a64fx,4,1,"-mcpu=a64fx",48,2,1.147,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_a64fx,4,1,"-mcpu=a64fx",48,3,1.141,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_lpdiv,4,1,"-march=native -mlow-precision-div",1,1,48.541,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_lpdiv,4,1,"-march=native -mlow-precision-div",48,1,1.138,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_lpdiv,4,1,"-march=native -mlow-precision-div",48,2,1.141,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_lpdiv,4,1,"-march=native -mlow-precision-div",48,3,1.14,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_fastmath,4,1,"-march=native -ffast-math",1,1,48.744,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_fastmath,4,1,"-march=native -ffast-math",48,1,1.128,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_fastmath,4,1,"-march=native -ffast-math",48,2,1.162,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v4_simd_fastmath,4,1,"-march=native -ffast-math",48,3,1.128,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v1_simd,1,1,"-march=native",1,1,46.522,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v1_simd,1,1,"-march=native",48,1,1.127,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v1_simd,1,1,"-march=native",48,2,1.148,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v1_simd,1,1,"-march=native",48,3,1.128,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v2_simd,2,1,"-march=native",1,1,109.649,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v2_simd,2,1,"-march=native",48,1,2.409,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v2_simd,2,1,"-march=native",48,2,2.409,OK
+5462025,cna1209.deucalion.macc.fccn.pt,v2_simd,2,1,"-march=native",48,3,2.447,OK
