@@ -25,7 +25,9 @@
 # por isso os binários e os ficheiros de saída nunca se misturam.
 
 MODE=${1:-quick}
-VARIANTS=${VARIANTS:-"1 2 3"}
+# NOTA: desde a limpeza final o MD.cpp só tem a V1 (MD_VARIANT foi removido).
+# Para voltar a medir V2/V3/V4 é preciso um commit anterior (ex.: git checkout f1beb82).
+VARIANTS=${VARIANTS:-"1"}
 
 if [ "$MODE" = "full" ]; then
     THREADS_LIST=(1 2 4 8 12 16 24 32 48)
@@ -76,7 +78,7 @@ for V in $VARIANTS; do
     mkdir -p "$D"
     cp -r "$SRC_DIR/src" "$SRC_DIR/Makefile" "$SRC_DIR/inputdata.txt" "$D/"
     ( cd "$D" && make md VARIANT=$V > build.log 2>&1 ) || { echo "ERRO a compilar V$V:"; cat "$D/build.log"; exit 1; }
-    echo "V$V compilada: $(grep -o -- '-DMD_VARIANT=[0-9]' "$D/build.log")"
+    echo "V$V compilada: $(grep -E '^gcc' "$D/build.log")"
 done
 
 # 2) Executar: repetição -> threads -> variante (intercalado, para que variações

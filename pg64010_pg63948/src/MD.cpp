@@ -27,9 +27,6 @@
 #include<stdlib.h>
 #include<math.h>
 #include<string.h>
-#ifdef _OPENMP
-#include<omp.h>
-#endif
 
 
 // Number of particles
@@ -63,32 +60,6 @@ double F[MAXPART][3];
 //  Energia potencial das posições atuais, calculada em computeAccelerations()
 //  (substitui a função Potential(): mesmas posições, mesmos pares)
 double Epot;
-
-//  Variante do kernel de interações (escolhida na compilação com -DMD_VARIANT=...)
-//    1 = ciclo triangular i<j + redução de arrays (buffers privados por thread)
-//    2 = ciclo completo j!=i por partícula (sem conflitos de escrita, 2x interações)
-//    3 = blocos por rondas ("calendário de campeonato"): metade das interações,
-//        sem buffers privados, com uma barreira por ronda
-//    4 = como a 1, mas com buffers próprios e redução manual em paralelo
-//        (cada thread soma uma fatia de a[] a partir de todos os buffers)
-#ifndef MD_VARIANT
-#define MD_VARIANT 1
-#endif
-
-//  Vetorização do ciclo interior de pares (j).
-//  Sem esta diretiva, o compilador só pode vetorizar as somas axi, ayi, azi e pot
-//  "pela ordem" (sem reassociar), o que no A64FX usa a instrução FADDA, lenta.
-//  "omp simd reduction" autoriza somas parciais por lane (como o OpenMP já faz
-//  entre threads), sem ativar -ffast-math no resto do programa.
-//  Desligar com -DMD_SIMD=0 para comparar.
-#ifndef MD_SIMD
-#define MD_SIMD 1
-#endif
-#if MD_SIMD
-#define PAIR_SIMD _Pragma("omp simd reduction(+:axi, ayi, azi, pot)")
-#else
-#define PAIR_SIMD
-#endif
 
 // atom type
 char atype[10];
@@ -488,71 +459,18 @@ double Kinetic() {
 //       f   = 24 (2 r^-14 - r^-8)  = 24 * inv8 * (2*inv6 - 1)
 //       pot = 4 (r^-12 - r^-6)     = 4 * inv6 * (inv6 - 1)    por par ordenado
 //   Cada par i<j é visitado uma vez -> fator 2 face ao Potential() original (pares i!=j).
-#if MD_VARIANT == 3
-//  Limites do bloco b quando as n partículas são divididas em nb blocos: [lo, hi)
-static inline int blockLo(int b, int nb, int n) { return (int)((long)b * n / nb); }
-
-//  Interações entre todas as partículas do bloco I e todas as do bloco J (I != J).
-//  Escreve a[i] (i em I) e a[j] (j em J): seguro porque, na mesma ronda,
-//  nenhuma outra thread toca nos blocos I e J.
-static double blockPair(int I, int J, int nb, int n) {
-    const int i0 = blockLo(I, nb, n), i1 = blockLo(I+1, nb, n);
-    const int j0 = blockLo(J, nb, n), j1 = blockLo(J+1, nb, n);
-    double pot = 0.;
-    for (int i = i0; i < i1; i++) {
-        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
-        double axi = 0., ayi = 0., azi = 0.;
-        PAIR_SIMD
-        for (int j = j0; j < j1; j++) {
-            const double dx = xi - r[j][0];
-            const double dy = yi - r[j][1];
-            const double dz = zi - r[j][2];
-            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
-            const double inv6 = inv2*inv2*inv2;
-            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
-            axi += dx*f;  ayi += dy*f;  azi += dz*f;
-            a[j][0] -= dx*f;  a[j][1] -= dy*f;  a[j][2] -= dz*f;
-            pot += inv6 * (inv6 - 1.0);
-        }
-        a[i][0] += axi;  a[i][1] += ayi;  a[i][2] += azi;
-    }
-    return pot;
-}
-
-//  Interações dentro do bloco B (ciclo triangular i<j só com partículas de B).
-static double blockSelf(int B, int nb, int n) {
-    const int b0 = blockLo(B, nb, n), b1 = blockLo(B+1, nb, n);
-    double pot = 0.;
-    for (int i = b0; i < b1; i++) {
-        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
-        double axi = 0., ayi = 0., azi = 0.;
-        PAIR_SIMD
-        for (int j = i+1; j < b1; j++) {
-            const double dx = xi - r[j][0];
-            const double dy = yi - r[j][1];
-            const double dz = zi - r[j][2];
-            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
-            const double inv6 = inv2*inv2*inv2;
-            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
-            axi += dx*f;  ayi += dy*f;  azi += dz*f;
-            a[j][0] -= dx*f;  a[j][1] -= dy*f;  a[j][2] -= dz*f;
-            pot += inv6 * (inv6 - 1.0);
-        }
-        a[i][0] += axi;  a[i][1] += ayi;  a[i][2] += azi;
-    }
-    return pot;
-}
-#endif
-
+//
+//   [OpenMP] Ciclo triangular i<j (3.ª lei de Newton: cada par calculado uma vez).
+//   a[j] é escrito por iterações i diferentes -> data race se partilhado. Cada thread
+//   acumula numa cópia privada de a[] (cláusula reduction de arrays) e o OpenMP
+//   soma as cópias no fim do ciclo. Alternativas estudadas e medidas (ver relatório):
+//   ciclo completo j!=i sem conflitos (2x interações), blocos por rondas (uma
+//   barreira por ronda) e redução manual em paralelo — todas iguais ou mais lentas.
 void computeAccelerations() {
     const int n = N;
     double pot = 0.;
-
-#if MD_VARIANT == 1
-    // ---- Variante 1: ciclo triangular + redução de arrays --------------------------
-    // a[j] é escrito por iterações i diferentes -> cada thread acumula num buffer
-    // privado (criado pela cláusula reduction) e o OpenMP soma-os no fim do ciclo.
     double *af = &a[0][0];
+
     for (int i = 0; i < 3*n; i++) af[i] = 0.;
 
     // schedule(dynamic): a iteração i tem n-1-i pares -> carga desigual
@@ -561,7 +479,13 @@ void computeAccelerations() {
     for (int i = 0; i < n-1; i++) {
         const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
         double axi = 0., ayi = 0., azi = 0.;   // a[i] acumulado em registos
-        PAIR_SIMD
+
+        // [Vetorização] Sem esta diretiva, as somas axi/ayi/azi/pot só podem ser
+        // vetorizadas pela ordem original (no A64FX: instrução FADDA, lenta).
+        // "omp simd reduction" autoriza somas parciais por lane, só neste ciclo
+        // (sem -ffast-math). Com -msve-vector-bits=512 (Makefile) o kernel passou
+        // de 49 para 23 ciclos por par no A64FX.
+#pragma omp simd reduction(+:axi, ayi, azi, pot)
         for (int j = i+1; j < n; j++) {
             const double dx = xi - r[j][0];
             const double dy = yi - r[j][1];
@@ -582,155 +506,6 @@ void computeAccelerations() {
         af[3*i+2] += azi;
     }
     Epot = 8.0 * epsilon * pot;    // 2 (pares ordenados) x 4 epsilon
-
-#elif MD_VARIANT == 2
-    // ---- Variante 2: ciclo completo por partícula -----------------------------------
-    // Cada iteração i só escreve a[i] -> sem conflitos de escrita, sem buffers,
-    // carga equilibrada (schedule static), mas o dobro das interações calculadas.
-#pragma omp parallel for default(none) shared(r, a) firstprivate(n) \
-        reduction(+:pot) schedule(static)
-    for (int i = 0; i < n; i++) {
-        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
-        double axi = 0., ayi = 0., azi = 0.;
-        // dois ciclos (j<i e j>i) em vez de "if (j!=i)" para facilitar a vetorização
-        PAIR_SIMD
-        for (int j = 0; j < i; j++) {
-            const double dx = xi - r[j][0];
-            const double dy = yi - r[j][1];
-            const double dz = zi - r[j][2];
-            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
-            const double inv6 = inv2*inv2*inv2;
-            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
-            axi += dx*f;  ayi += dy*f;  azi += dz*f;
-            pot += inv6 * (inv6 - 1.0);
-        }
-        PAIR_SIMD
-        for (int j = i+1; j < n; j++) {
-            const double dx = xi - r[j][0];
-            const double dy = yi - r[j][1];
-            const double dz = zi - r[j][2];
-            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
-            const double inv6 = inv2*inv2*inv2;
-            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
-            axi += dx*f;  ayi += dy*f;  azi += dz*f;
-            pot += inv6 * (inv6 - 1.0);
-        }
-        a[i][0] = axi;  a[i][1] = ayi;  a[i][2] = azi;
-    }
-    Epot = 4.0 * epsilon * pot;    // já soma pares ordenados (i,j) e (j,i)
-
-#elif MD_VARIANT == 3
-    // ---- Variante 3: blocos por rondas ("calendário de campeonato") ---------------
-    // As partículas são divididas em nb = 2*nthreads blocos. Em cada ronda, cada
-    // thread trata um par de blocos (I,J) e nenhum bloco aparece em dois pares
-    // da mesma ronda (método do círculo) -> cada thread pode escrever a[i] e a[j]
-    // sem conflitos, com metade das interações e sem buffers privados.
-    // Custo: nb-1 rondas + 1 ronda de blocos internos, cada uma com uma barreira.
-#pragma omp parallel default(none) shared(a) firstprivate(n) reduction(+:pot)
-    {
-#ifdef _OPENMP
-        const int nt  = omp_get_num_threads();
-        const int tid = omp_get_thread_num();
-#else
-        const int nt = 1, tid = 0;
-#endif
-        const int nb = 2 * nt;
-        const int M  = nb - 1;                 // número de rondas entre blocos
-
-#pragma omp for schedule(static)
-        for (int i = 0; i < n; i++) {
-            a[i][0] = 0.;  a[i][1] = 0.;  a[i][2] = 0.;
-        }                                      // barreira implícita
-
-        for (int round = 0; round < M; round++) {
-            // método do círculo: o bloco M fica fixo, os restantes rodam
-            const int I = (tid == 0) ? M     : (round + tid) % M;
-            const int J = (tid == 0) ? round : (round - tid + M) % M;
-            pot += blockPair(I, J, nb, n);
-#pragma omp barrier
-        }
-
-        // última ronda: cada thread trata o interior dos seus dois blocos
-        pot += blockSelf(2*tid,   nb, n);
-        pot += blockSelf(2*tid+1, nb, n);
-    }
-    Epot = 8.0 * epsilon * pot;    // pares i<j -> 2 x 4 epsilon
-
-#elif MD_VARIANT == 4
-    // ---- Variante 4: V1 com redução manual em paralelo ----------------------------
-    // Na V1, a cláusula reduction(+:af[:3n]) junta as cópias privadas no fim do
-    // ciclo; com 48 threads esse passo pesa (Karp-Flatt cresce com p).
-    // Aqui cada thread acumula no seu buffer e, depois de uma barreira, cada thread
-    // soma UMA FATIA de a[] a partir de todos os buffers -> combinação em paralelo.
-    static double *abuf = NULL;          // nt buffers de 3*MAXPART doubles, reutilizados
-    static int abuf_threads = 0;
-    // stride múltiplo de 32 doubles = 256 B (linha de cache do A64FX): buffers
-    // de threads vizinhas nunca partilham uma linha de cache (sem false sharing)
-    const int stride = ((3*MAXPART + 31) / 32) * 32;
-#ifdef _OPENMP
-    const int maxt = omp_get_max_threads();
-#else
-    const int maxt = 1;
-#endif
-    if (maxt > abuf_threads) {
-        free(abuf);
-        abuf = (double *) aligned_alloc(256, (size_t)maxt * stride * sizeof(double));
-        if (abuf == NULL) { fprintf(stderr, "Erro: sem memória para os buffers\n"); exit(1); }
-        abuf_threads = maxt;
-    }
-    double *af = &a[0][0];
-
-#pragma omp parallel default(none) shared(r, af, abuf, pot) firstprivate(n, stride)
-    {
-#ifdef _OPENMP
-        const int nt  = omp_get_num_threads();
-        const int tid = omp_get_thread_num();
-#else
-        const int nt = 1, tid = 0;
-#endif
-        double *my = abuf + (size_t)tid * stride;
-        // cada thread zera o SEU buffer (first-touch: fica na memória da sua CMG)
-        for (int k = 0; k < 3*n; k++) my[k] = 0.;
-
-        // schedule(dynamic): a iteração i tem n-1-i pares -> carga desigual
-#pragma omp for schedule(dynamic, 16) reduction(+:pot)
-        for (int i = 0; i < n-1; i++) {
-            const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
-            double axi = 0., ayi = 0., azi = 0.;
-            PAIR_SIMD
-            for (int j = i+1; j < n; j++) {
-                const double dx = xi - r[j][0];
-                const double dy = yi - r[j][1];
-                const double dz = zi - r[j][2];
-                const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
-                const double inv6 = inv2*inv2*inv2;
-                const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
-
-                axi += dx*f;  ayi += dy*f;  azi += dz*f;
-                my[3*j]   -= dx*f;
-                my[3*j+1] -= dy*f;
-                my[3*j+2] -= dz*f;
-
-                pot += inv6 * (inv6 - 1.0);
-            }
-            my[3*i]   += axi;
-            my[3*i+1] += ayi;
-            my[3*i+2] += azi;
-        }
-        // barreira implícita: todos os buffers estão completos
-
-        // combinação paralela: cada thread trata uma fatia contígua de a[]
-#pragma omp for schedule(static)
-        for (int k = 0; k < 3*n; k++) {
-            double s = 0.;
-            for (int t = 0; t < nt; t++) s += abuf[(size_t)t * stride + k];
-            af[k] = s;
-        }
-    }
-    Epot = 8.0 * epsilon * pot;    // 2 (pares ordenados) x 4 epsilon
-#else
-#error "MD_VARIANT tem de ser 1, 2, 3 ou 4"
-#endif
 }
 
 // returns sum of dv/dt*m/A (aka Pressure) from elastic collisions with walls

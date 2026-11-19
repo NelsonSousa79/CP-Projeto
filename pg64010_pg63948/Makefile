@@ -16,34 +16,21 @@ endif
 # Flags para profiling detalhado (ex: perf record / gprof)
 PROF_FLAGS = $(CFLAGS) -g -fno-omit-frame-pointer
 
-# Variante do kernel de interações (só durante o desenvolvimento; sai na versão final)
-#   1 = ciclo triangular i<j + redução de arrays (por omissão)
-#   2 = ciclo completo j!=i por partícula
-#   3 = blocos por rondas ("calendário de campeonato")
-#   4 = como a 1, com redução manual em paralelo
-# Ex.: make md VARIANT=2   ou   VARIANT=2 sbatch scripts/benchmark_arm.sh
-VARIANT ?= 1
-
 .DEFAULT_GOAL = md
 
-# Ficheiro-carimbo com a variante da última compilação: força a recompilação
-# quando VARIANT muda (sem isto, "make md VARIANT=2" reutilizava o binário antigo)
-.variant: FORCE
-	@echo $(VARIANT) | cmp -s - $@ || echo $(VARIANT) > $@
-
-.PHONY: FORCE clean run
+.PHONY: clean run
 
 # Alvo principal de produção
-md: $(SRC)MD.cpp .variant
-	$(CC) $(CFLAGS) -DMD_VARIANT=$(VARIANT) $(SRC)MD.cpp -lm -o md
+md: $(SRC)MD.cpp
+	$(CC) $(CFLAGS) $(SRC)MD.cpp -lm -o md
 
 # Alvo para profiling
-prof: $(SRC)MD.cpp .variant
-	$(CC) $(PROF_FLAGS) -DMD_VARIANT=$(VARIANT) $(SRC)MD.cpp -lm -o md_prof
+prof: $(SRC)MD.cpp
+	$(CC) $(PROF_FLAGS) $(SRC)MD.cpp -lm -o md_prof
 
 # Limpeza de binários e ficheiros gerados pela simulação
 clean:
-	rm -f ./md ./md_prof .variant *.dat *.xyz *_output.txt *_average.txt *_traj.xyz
+	rm -f ./md ./md_prof *.dat *.xyz *_output.txt *_average.txt *_traj.xyz
 
 # Número de threads OpenMP por defeito (48 cores no nó ARM da Deucalion)
 # O operador ?= permite substituir o valor via variável de ambiente (ex: OMP_NUM_THREADS=16 make run)
