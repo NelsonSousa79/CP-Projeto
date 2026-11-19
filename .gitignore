@@ -43,3 +43,4 @@ run_*.err
 
 # Pastas de trabalho do benchmark de variantes (só os CSV interessam)
 benchmarks/variants_*/v*/
+benchmarks/flags_*/*/
