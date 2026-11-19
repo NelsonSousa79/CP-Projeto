@@ -27,6 +27,9 @@
 #include<stdlib.h>
 #include<math.h>
 #include<string.h>
+#ifdef _OPENMP
+#include<omp.h>
+#endif
 
 
 // Number of particles
@@ -57,6 +60,18 @@ double v[MAXPART][3];
 double a[MAXPART][3];
 //  Force
 double F[MAXPART][3];
+//  Energia potencial das posições atuais, calculada em computeAccelerations()
+//  (substitui a função Potential(): mesmas posições, mesmos pares)
+double Epot;
+
+//  Variante do kernel de interações (escolhida na compilação com -DMD_VARIANT=...)
+//    1 = ciclo triangular i<j + redução de arrays (buffers privados por thread)
+//    2 = ciclo completo j!=i por partícula (sem conflitos de escrita, 2x interações)
+//    3 = blocos por rondas ("calendário de campeonato"): metade das interações,
+//        sem buffers privados, com uma barreira por ronda
+#ifndef MD_VARIANT
+#define MD_VARIANT 1
+#endif
 
 // atom type
 char atype[10];
@@ -74,8 +89,6 @@ void computeAccelerations();
 double gaussdist();
 //  Initialize velocities according to user-supplied initial Temperature (Tinit)
 void initializeVelocities();
-//  Compute total potential energy from particle coordinates
-double Potential();
 //  Compute mean squared velocity from particle velocities
 double MeanSquaredVelocity();
 //  Compute total kinetic energy from particle mass and velocities
@@ -315,7 +328,7 @@ int main()
         //  We would also like to use the IGL to try to see if we can extract the gas constant
         mvs = MeanSquaredVelocity();
         KE = Kinetic();
-        PE = Potential();
+        PE = Epot;   // calculada em computeAccelerations() (dentro de VelocityVerlet)
         
         // Temperature from Kinetic Theory
         Temp = m*mvs/(3*kB) * TempFac;
@@ -415,149 +428,244 @@ void initialize() {
 
 
 //  Function to calculate the averaged velocity squared
+//  [OpenMP] redução escalar sobre v (só leitura)
 double MeanSquaredVelocity() { 
     
     double vx2 = 0;
     double vy2 = 0;
     double vz2 = 0;
-    double v2;
     
+#pragma omp parallel for default(none) shared(v, N) reduction(+:vx2, vy2, vz2) schedule(static)
     for (int i=0; i<N; i++) {
-        
-        vx2 = vx2 + v[i][0]*v[i][0];
-        vy2 = vy2 + v[i][1]*v[i][1];
-        vz2 = vz2 + v[i][2]*v[i][2];
-        
+        vx2 += v[i][0]*v[i][0];
+        vy2 += v[i][1]*v[i][1];
+        vz2 += v[i][2]*v[i][2];
     }
-    v2 = (vx2+vy2+vz2)/N;
     
-    
-    //printf("  Average of x-component of velocity squared is %f\n",v2);
-    return v2;
+    return (vx2+vy2+vz2)/N;
 }
 
 //  Function to calculate the kinetic energy of the system
-double Kinetic() { //Write Function here!  
+//  [OpenMP] redução escalar sobre v (só leitura)
+double Kinetic() {
     
-    double v2, kin;
+    double kin = 0.;
     
-    kin =0.;
+#pragma omp parallel for default(none) shared(v, N, m) reduction(+:kin) schedule(static)
     for (int i=0; i<N; i++) {
-        
-        v2 = 0.;
-        for (int j=0; j<3; j++) {
-            
-            v2 += v[i][j]*v[i][j];
-            
-        }
+        double v2 = v[i][0]*v[i][0] + v[i][1]*v[i][1] + v[i][2]*v[i][2];
         kin += m*v2/2.;
-        
     }
     
-    //printf("  Total Kinetic Energy is %f\n",N*mvs*m/2.);
     return kin;
-    
 }
-
-
-// Function to calculate the potential energy of the system
-double Potential() {
-    double quot, r2, rnorm, term1, term2, Pot;
-    int i, j, k;
-    
-    Pot=0.;
-    for (i=0; i<N; i++) {
-        for (j=0; j<N; j++) {
-            
-            if (j!=i) {
-                r2=0.;
-                for (k=0; k<3; k++) {
-                    r2 += (r[i][k]-r[j][k])*(r[i][k]-r[j][k]);
-                }
-                rnorm=sqrt(r2);
-                quot=sigma/rnorm;
-                term1 = pow(quot,12.);
-                term2 = pow(quot,6.);
-                
-                Pot += 4*epsilon*(term1 - term2);
-                
-            }
-        }
-    }
-    
-    return Pot;
-}
-
 
 
 //   Uses the derivative of the Lennard-Jones potential to calculate
 //   the forces on each atom.  Then uses a = F/m to calculate the
-//   accelleration of each atom. 
+//   accelleration of each atom.
+//
+//   [Otimização] Também calcula a energia potencial (Epot) no mesmo ciclo de pares,
+//   substituindo a antiga Potential(): as posições r não mudam entre as duas chamadas.
+//   [Otimização] pow() substituído por multiplicações de 1/r^2 (sigma = epsilon = 1):
+//       f   = 24 (2 r^-14 - r^-8)  = 24 * inv8 * (2*inv6 - 1)
+//       pot = 4 (r^-12 - r^-6)     = 4 * inv6 * (inv6 - 1)    por par ordenado
+//   Cada par i<j é visitado uma vez -> fator 2 face ao Potential() original (pares i!=j).
+#if MD_VARIANT == 3
+//  Limites do bloco b quando as n partículas são divididas em nb blocos: [lo, hi)
+static inline int blockLo(int b, int nb, int n) { return (int)((long)b * n / nb); }
+
+//  Interações entre todas as partículas do bloco I e todas as do bloco J (I != J).
+//  Escreve a[i] (i em I) e a[j] (j em J): seguro porque, na mesma ronda,
+//  nenhuma outra thread toca nos blocos I e J.
+static double blockPair(int I, int J, int nb, int n) {
+    const int i0 = blockLo(I, nb, n), i1 = blockLo(I+1, nb, n);
+    const int j0 = blockLo(J, nb, n), j1 = blockLo(J+1, nb, n);
+    double pot = 0.;
+    for (int i = i0; i < i1; i++) {
+        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
+        double axi = 0., ayi = 0., azi = 0.;
+        for (int j = j0; j < j1; j++) {
+            const double dx = xi - r[j][0];
+            const double dy = yi - r[j][1];
+            const double dz = zi - r[j][2];
+            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
+            const double inv6 = inv2*inv2*inv2;
+            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
+            axi += dx*f;  ayi += dy*f;  azi += dz*f;
+            a[j][0] -= dx*f;  a[j][1] -= dy*f;  a[j][2] -= dz*f;
+            pot += inv6 * (inv6 - 1.0);
+        }
+        a[i][0] += axi;  a[i][1] += ayi;  a[i][2] += azi;
+    }
+    return pot;
+}
+
+//  Interações dentro do bloco B (ciclo triangular i<j só com partículas de B).
+static double blockSelf(int B, int nb, int n) {
+    const int b0 = blockLo(B, nb, n), b1 = blockLo(B+1, nb, n);
+    double pot = 0.;
+    for (int i = b0; i < b1; i++) {
+        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
+        double axi = 0., ayi = 0., azi = 0.;
+        for (int j = i+1; j < b1; j++) {
+            const double dx = xi - r[j][0];
+            const double dy = yi - r[j][1];
+            const double dz = zi - r[j][2];
+            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
+            const double inv6 = inv2*inv2*inv2;
+            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
+            axi += dx*f;  ayi += dy*f;  azi += dz*f;
+            a[j][0] -= dx*f;  a[j][1] -= dy*f;  a[j][2] -= dz*f;
+            pot += inv6 * (inv6 - 1.0);
+        }
+        a[i][0] += axi;  a[i][1] += ayi;  a[i][2] += azi;
+    }
+    return pot;
+}
+#endif
+
 void computeAccelerations() {
-    int i, j, k;
-    double f, rSqd;
-    double rij[3]; // position of i relative to j
-    
-    
-    for (i = 0; i < N; i++) {  // set all accelerations to zero
-        for (k = 0; k < 3; k++) {
-            a[i][k] = 0;
+    const int n = N;
+    double pot = 0.;
+
+#if MD_VARIANT == 1
+    // ---- Variante 1: ciclo triangular + redução de arrays --------------------------
+    // a[j] é escrito por iterações i diferentes -> cada thread acumula num buffer
+    // privado (criado pela cláusula reduction) e o OpenMP soma-os no fim do ciclo.
+    double *af = &a[0][0];
+    for (int i = 0; i < 3*n; i++) af[i] = 0.;
+
+    // schedule(dynamic): a iteração i tem n-1-i pares -> carga desigual
+#pragma omp parallel for default(none) shared(r) firstprivate(n) \
+        reduction(+:af[:3*n], pot) schedule(dynamic, 16)
+    for (int i = 0; i < n-1; i++) {
+        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
+        double axi = 0., ayi = 0., azi = 0.;   // a[i] acumulado em registos
+        for (int j = i+1; j < n; j++) {
+            const double dx = xi - r[j][0];
+            const double dy = yi - r[j][1];
+            const double dz = zi - r[j][2];
+            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
+            const double inv6 = inv2*inv2*inv2;
+            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
+
+            axi += dx*f;  ayi += dy*f;  azi += dz*f;
+            af[3*j]   -= dx*f;
+            af[3*j+1] -= dy*f;
+            af[3*j+2] -= dz*f;
+
+            pot += inv6 * (inv6 - 1.0);
         }
+        af[3*i]   += axi;
+        af[3*i+1] += ayi;
+        af[3*i+2] += azi;
     }
-    for (i = 0; i < N-1; i++) {   // loop over all distinct pairs i,j
-        for (j = i+1; j < N; j++) {
-            // initialize r^2 to zero
-            rSqd = 0;
-            
-            for (k = 0; k < 3; k++) {
-                //  component-by-componenent position of i relative to j
-                rij[k] = r[i][k] - r[j][k];
-                //  sum of squares of the components
-                rSqd += rij[k] * rij[k];
-            }
-            
-            //  From derivative of Lennard-Jones with sigma and epsilon set equal to 1 in natural units!
-            f = 24 * (2 * pow(rSqd, -7) - pow(rSqd, -4));
-            for (k = 0; k < 3; k++) {
-                //  from F = ma, where m = 1 in natural units!
-                a[i][k] += rij[k] * f;
-                a[j][k] -= rij[k] * f;
-            }
+    Epot = 8.0 * epsilon * pot;    // 2 (pares ordenados) x 4 epsilon
+
+#elif MD_VARIANT == 2
+    // ---- Variante 2: ciclo completo por partícula -----------------------------------
+    // Cada iteração i só escreve a[i] -> sem conflitos de escrita, sem buffers,
+    // carga equilibrada (schedule static), mas o dobro das interações calculadas.
+#pragma omp parallel for default(none) shared(r, a) firstprivate(n) \
+        reduction(+:pot) schedule(static)
+    for (int i = 0; i < n; i++) {
+        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
+        double axi = 0., ayi = 0., azi = 0.;
+        // dois ciclos (j<i e j>i) em vez de "if (j!=i)" para facilitar a vetorização
+        for (int j = 0; j < i; j++) {
+            const double dx = xi - r[j][0];
+            const double dy = yi - r[j][1];
+            const double dz = zi - r[j][2];
+            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
+            const double inv6 = inv2*inv2*inv2;
+            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
+            axi += dx*f;  ayi += dy*f;  azi += dz*f;
+            pot += inv6 * (inv6 - 1.0);
         }
+        for (int j = i+1; j < n; j++) {
+            const double dx = xi - r[j][0];
+            const double dy = yi - r[j][1];
+            const double dz = zi - r[j][2];
+            const double inv2 = 1.0 / (dx*dx + dy*dy + dz*dz);
+            const double inv6 = inv2*inv2*inv2;
+            const double f    = 24.0 * inv6 * inv2 * (2.0*inv6 - 1.0);
+            axi += dx*f;  ayi += dy*f;  azi += dz*f;
+            pot += inv6 * (inv6 - 1.0);
+        }
+        a[i][0] = axi;  a[i][1] = ayi;  a[i][2] = azi;
     }
+    Epot = 4.0 * epsilon * pot;    // já soma pares ordenados (i,j) e (j,i)
+
+#elif MD_VARIANT == 3
+    // ---- Variante 3: blocos por rondas ("calendário de campeonato") ---------------
+    // As partículas são divididas em nb = 2*nthreads blocos. Em cada ronda, cada
+    // thread trata um par de blocos (I,J) e nenhum bloco aparece em dois pares
+    // da mesma ronda (método do círculo) -> cada thread pode escrever a[i] e a[j]
+    // sem conflitos, com metade das interações e sem buffers privados.
+    // Custo: nb-1 rondas + 1 ronda de blocos internos, cada uma com uma barreira.
+#pragma omp parallel default(none) shared(a) firstprivate(n) reduction(+:pot)
+    {
+#ifdef _OPENMP
+        const int nt  = omp_get_num_threads();
+        const int tid = omp_get_thread_num();
+#else
+        const int nt = 1, tid = 0;
+#endif
+        const int nb = 2 * nt;
+        const int M  = nb - 1;                 // número de rondas entre blocos
+
+#pragma omp for schedule(static)
+        for (int i = 0; i < n; i++) {
+            a[i][0] = 0.;  a[i][1] = 0.;  a[i][2] = 0.;
+        }                                      // barreira implícita
+
+        for (int round = 0; round < M; round++) {
+            // método do círculo: o bloco M fica fixo, os restantes rodam
+            const int I = (tid == 0) ? M     : (round + tid) % M;
+            const int J = (tid == 0) ? round : (round - tid + M) % M;
+            pot += blockPair(I, J, nb, n);
+#pragma omp barrier
+        }
+
+        // última ronda: cada thread trata o interior dos seus dois blocos
+        pot += blockSelf(2*tid,   nb, n);
+        pot += blockSelf(2*tid+1, nb, n);
+    }
+    Epot = 8.0 * epsilon * pot;    // pares i<j -> 2 x 4 epsilon
+#else
+#error "MD_VARIANT tem de ser 1, 2 ou 3"
+#endif
 }
 
 // returns sum of dv/dt*m/A (aka Pressure) from elastic collisions with walls
 double VelocityVerlet(double dt, int iter, FILE *fp) {
-    int i, j, k;
     
     double psum = 0.;
     
-    //  Compute accelerations from forces at current position
-    // this call was removed (commented) for predagogical reasons
-    //computeAccelerations();
-    //  Update positions and velocity with current velocity and acceleration
-    //printf("  Updated Positions!\n");
-    for (i=0; i<N; i++) {
-        for (j=0; j<3; j++) {
+    //  (A) Update positions and velocity with current velocity and acceleration
+    //  [OpenMP] cada partícula é independente
+#pragma omp parallel for default(none) shared(r, v, a, N) firstprivate(dt) schedule(static)
+    for (int i=0; i<N; i++) {
+        for (int j=0; j<3; j++) {
             r[i][j] += v[i][j]*dt + 0.5*a[i][j]*dt*dt;
-            
             v[i][j] += 0.5*a[i][j]*dt;
         }
-        //printf("  %i  %6.4e   %6.4e   %6.4e\n",i,r[i][0],r[i][1],r[i][2]);
     }
-    //  Update accellerations from updated positions
+    //  (barreira implícita no fim do parallel for: (B) lê todas as posições)
+
+    //  (B) Update accellerations from updated positions (e Epot)
     computeAccelerations();
-    //  Update velocity with updated acceleration
-    for (i=0; i<N; i++) {
-        for (j=0; j<3; j++) {
+
+    //  (C)+(D) Update velocity with updated acceleration + elastic walls
+    //  [Otimização] os dois ciclos originais foram fundidos (mesmo i, mesmo j)
+    //  [OpenMP] independente por partícula; psum é uma redução
+#pragma omp parallel for default(none) shared(v, a, r, N, L, m) firstprivate(dt) \
+        reduction(+:psum) schedule(static)
+    for (int i=0; i<N; i++) {
+        for (int j=0; j<3; j++) {
             v[i][j] += 0.5*a[i][j]*dt;
-        }
-    }
-    
-    // Elastic walls
-    for (i=0; i<N; i++) {
-        for (j=0; j<3; j++) {
+
             if (r[i][j]<0.) {
                 v[i][j] *=-1.; //- elastic walls
                 psum += 2*m*fabs(v[i][j])/dt;  // contribution to pressure from "left" walls
@@ -568,17 +676,6 @@ double VelocityVerlet(double dt, int iter, FILE *fp) {
             }
         }
     }
-    
-    
-    /* removed, uncomment to save atoms positions */
-    /*for (i=0; i<N; i++) {
-        fprintf(fp,"%s",atype);
-        for (j=0; j<3; j++) {
-            fprintf(fp,"  %12.10e ",r[i][j]);
-        }
-        fprintf(fp,"\n");
-    }*/
-    //fprintf(fp,"\n \n");
     
     return psum/(6*L*L);
 }
