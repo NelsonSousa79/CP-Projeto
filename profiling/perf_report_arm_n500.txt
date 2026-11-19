@@ -1,0 +1,261 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 3K of event 'cycles'
+# Event count (approx.): 67035257365
+#
+# Children      Self  Command  Shared Object      Symbol                          IPC   [IPC Coverage]
+# ........  ........  .......  .................  ..............................  ....................
+#
+   100.00%     0.00%  md_prof  md_prof            [.] _start                      -      -            
+            |
+            ---_start
+               __libc_start_main
+               main
+               |          
+               |--66.84%--Potential
+               |          |          
+               |          |--63.34%--__pow
+               |          |          |          
+               |          |          |--60.38%--__pow_finite
+               |          |          |          |          
+               |          |          |           --16.51%--__exp1
+               |          |          |          
+               |          |           --0.93%--__exp1
+               |          |          
+               |           --0.51%--__pow_finite
+               |          
+                --32.93%--VelocityVerlet
+                          |          
+                           --32.84%--computeAccelerations
+                                     |          
+                                      --31.96%--__pow
+                                                |          
+                                                 --30.82%--__pow_finite
+                                                           |          
+                                                            --8.19%--__exp1
+
+   100.00%     0.00%  md_prof  libc-2.28.so       [.] __libc_start_main           -      -            
+            |
+            ---__libc_start_main
+               main
+               |          
+               |--66.84%--Potential
+               |          |          
+               |          |--63.34%--__pow
+               |          |          |          
+               |          |          |--60.38%--__pow_finite
+               |          |          |          |          
+               |          |          |           --16.51%--__exp1
+               |          |          |          
+               |          |           --0.93%--__exp1
+               |          |          
+               |           --0.51%--__pow_finite
+               |          
+                --32.93%--VelocityVerlet
+                          |          
+                           --32.84%--computeAccelerations
+                                     |          
+                                      --31.96%--__pow
+                                                |          
+                                                 --30.82%--__pow_finite
+                                                           |          
+                                                            --8.19%--__exp1
+
+   100.00%     0.00%  md_prof  md_prof            [.] main                        -      -            
+            |
+            ---main
+               |          
+               |--66.84%--Potential
+               |          |          
+               |          |--63.34%--__pow
+               |          |          |          
+               |          |          |--60.38%--__pow_finite
+               |          |          |          |          
+               |          |          |           --16.51%--__exp1
+               |          |          |          
+               |          |           --0.93%--__exp1
+               |          |          
+               |           --0.51%--__pow_finite
+               |          
+                --32.93%--VelocityVerlet
+                          |          
+                           --32.84%--computeAccelerations
+                                     |          
+                                      --31.96%--__pow
+                                                |          
+                                                 --30.82%--__pow_finite
+                                                           |          
+                                                            --8.19%--__exp1
+
+    95.39%     2.87%  md_prof  libm-2.28.so       [.] __pow                       -      -            
+            |          
+            |--92.53%--__pow
+            |          |          
+            |          |--91.20%--__pow_finite
+            |          |          |          
+            |          |           --24.70%--__exp1
+            |          |          
+            |           --1.33%--__exp1
+            |          
+             --2.87%--_start
+                       __libc_start_main
+                       main
+                       |          
+                       |--2.02%--Potential
+                       |          __pow
+                       |          
+                        --0.78%--VelocityVerlet
+                                  |          
+                                   --0.75%--computeAccelerations
+                                             __pow
+
+    91.77%    67.07%  md_prof  libm-2.28.so       [.] __pow_finite                -      -            
+            |          
+            |--67.07%--_start
+            |          __libc_start_main
+            |          main
+            |          |          
+            |          |--44.38%--Potential
+            |          |          |          
+            |          |          |--43.87%--__pow
+            |          |          |          __pow_finite
+            |          |          |          
+            |          |           --0.51%--__pow_finite
+            |          |          
+            |           --22.69%--VelocityVerlet
+            |                     computeAccelerations
+            |                     |          
+            |                      --22.63%--__pow
+            |                                __pow_finite
+            |          
+             --24.70%--__pow_finite
+                       __exp1
+
+    66.84%     2.99%  md_prof  md_prof            [.] Potential                   -      -            
+            |          
+            |--63.85%--Potential
+            |          |          
+            |          |--63.34%--__pow
+            |          |          |          
+            |          |          |--60.38%--__pow_finite
+            |          |          |          |          
+            |          |          |           --16.51%--__exp1
+            |          |          |          
+            |          |           --0.93%--__exp1
+            |          |          
+            |           --0.51%--__pow_finite
+            |          
+             --2.99%--_start
+                       __libc_start_main
+                       main
+                       Potential
+
+    32.93%     0.00%  md_prof  md_prof            [.] VelocityVerlet              -      -            
+            |
+            ---VelocityVerlet
+               |          
+                --32.84%--computeAccelerations
+                          |          
+                           --31.96%--__pow
+                                     |          
+                                      --30.82%--__pow_finite
+                                                |          
+                                                 --8.19%--__exp1
+
+    32.84%     0.81%  md_prof  md_prof            [.] computeAccelerations        -      -            
+            |          
+            |--32.02%--computeAccelerations
+            |          |          
+            |           --31.96%--__pow
+            |                     |          
+            |                      --30.82%--__pow_finite
+            |                                |          
+            |                                 --8.19%--__exp1
+            |          
+             --0.81%--_start
+                       __libc_start_main
+                       main
+                       VelocityVerlet
+                       computeAccelerations
+
+    26.03%    26.03%  md_prof  libm-2.28.so       [.] __exp1                      -      -            
+            |
+            ---_start
+               __libc_start_main
+               main
+               |          
+               |--17.44%--Potential
+               |          __pow
+               |          |          
+               |          |--16.51%--__pow_finite
+               |          |          __exp1
+               |          |          
+               |           --0.93%--__exp1
+               |          
+                --8.58%--VelocityVerlet
+                          computeAccelerations
+                          __pow
+                          |          
+                           --8.19%--__pow_finite
+                                     __exp1
+
+     0.21%     0.21%  md_prof  md_prof            [.] pow@plt                     -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] el0_svc                     -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] el0_svc_handler             -      -            
+     0.02%     0.02%  md_prof  [kernel.kallsyms]  [k] allocate_slab               -      -            
+     0.02%     0.00%  md_prof  libc-2.28.so       [.] __fopen_internal            -      -            
+     0.02%     0.00%  md_prof  libc-2.28.so       [.] _IO_file_fopen@@GLIBC_2.17  -      -            
+     0.02%     0.00%  md_prof  libc-2.28.so       [.] _IO_file_open               -      -            
+     0.02%     0.00%  md_prof  libc-2.28.so       [.] __GI___libc_open            -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] __arm64_sys_openat          -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] do_sys_open                 -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] do_filp_open                -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] path_openat                 -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] do_last                     -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] lookup_open                 -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] ll_atomic_open              -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] ll_create_it                -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] ll_create_node.isra.1       -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] ll_prep_inode               -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] ll_iget                     -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] ll_read_inode2              -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] ll_update_inode             -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] cl_file_inode_init          -      -            
+     0.02%     0.00%  md_prof  [obdclass]         [k] cl_object_find              -      -            
+     0.02%     0.00%  md_prof  [obdclass]         [k] lu_object_find_slice        -      -            
+     0.02%     0.00%  md_prof  [obdclass]         [k] lu_object_find_at           -      -            
+     0.02%     0.00%  md_prof  [lustre]           [k] vvp_object_alloc            -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] kmem_cache_alloc            -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] __slab_alloc                -      -            
+     0.02%     0.00%  md_prof  [kernel.kallsyms]  [k] ___slab_alloc               -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] mmap_region                 -      -            
+     0.00%     0.00%  md_prof  [unknown]          [k] 0000000000000000            -      -            
+     0.00%     0.00%  md_prof  [unknown]          [k] 0x0000ffffbda73fb8          -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] __arm64_sys_execve          -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] do_execve                   -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] do_execveat_common          -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] search_binary_handler       -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] load_elf_binary             -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] elf_map                     -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] vm_mmap                     -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] vm_mmap_pgoff               -      -            
+     0.00%     0.00%  md_prof  [kernel.kallsyms]  [k] do_mmap                     -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] perf_event_exec             -      -            
+     0.00%     0.00%  perf     [unknown]          [k] 0000000000000000            -      -            
+     0.00%     0.00%  perf     [unknown]          [k] 0x0000ffffbda73fb8          -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] el0_svc                     -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] el0_svc_handler             -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] __arm64_sys_execve          -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] do_execve                   -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] do_execveat_common          -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] search_binary_handler       -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] load_elf_binary             -      -            
+     0.00%     0.00%  perf     [kernel.kallsyms]  [k] setup_new_exec              -      -            
+
+
+#
+# (Tip: To browse sample contexts use perf report --sample 10 and select in context menu)
+#
