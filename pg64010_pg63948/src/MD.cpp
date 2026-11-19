@@ -75,6 +75,21 @@ double Epot;
 #define MD_VARIANT 1
 #endif
 
+//  Vetorização do ciclo interior de pares (j).
+//  Sem esta diretiva, o compilador só pode vetorizar as somas axi, ayi, azi e pot
+//  "pela ordem" (sem reassociar), o que no A64FX usa a instrução FADDA, lenta.
+//  "omp simd reduction" autoriza somas parciais por lane (como o OpenMP já faz
+//  entre threads), sem ativar -ffast-math no resto do programa.
+//  Desligar com -DMD_SIMD=0 para comparar.
+#ifndef MD_SIMD
+#define MD_SIMD 1
+#endif
+#if MD_SIMD
+#define PAIR_SIMD _Pragma("omp simd reduction(+:axi, ayi, azi, pot)")
+#else
+#define PAIR_SIMD
+#endif
+
 // atom type
 char atype[10];
 //  Function prototypes
@@ -487,6 +502,7 @@ static double blockPair(int I, int J, int nb, int n) {
     for (int i = i0; i < i1; i++) {
         const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
         double axi = 0., ayi = 0., azi = 0.;
+        PAIR_SIMD
         for (int j = j0; j < j1; j++) {
             const double dx = xi - r[j][0];
             const double dy = yi - r[j][1];
@@ -510,6 +526,7 @@ static double blockSelf(int B, int nb, int n) {
     for (int i = b0; i < b1; i++) {
         const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
         double axi = 0., ayi = 0., azi = 0.;
+        PAIR_SIMD
         for (int j = i+1; j < b1; j++) {
             const double dx = xi - r[j][0];
             const double dy = yi - r[j][1];
@@ -544,6 +561,7 @@ void computeAccelerations() {
     for (int i = 0; i < n-1; i++) {
         const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
         double axi = 0., ayi = 0., azi = 0.;   // a[i] acumulado em registos
+        PAIR_SIMD
         for (int j = i+1; j < n; j++) {
             const double dx = xi - r[j][0];
             const double dy = yi - r[j][1];
@@ -575,6 +593,7 @@ void computeAccelerations() {
         const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
         double axi = 0., ayi = 0., azi = 0.;
         // dois ciclos (j<i e j>i) em vez de "if (j!=i)" para facilitar a vetorização
+        PAIR_SIMD
         for (int j = 0; j < i; j++) {
             const double dx = xi - r[j][0];
             const double dy = yi - r[j][1];
@@ -585,6 +604,7 @@ void computeAccelerations() {
             axi += dx*f;  ayi += dy*f;  azi += dz*f;
             pot += inv6 * (inv6 - 1.0);
         }
+        PAIR_SIMD
         for (int j = i+1; j < n; j++) {
             const double dx = xi - r[j][0];
             const double dy = yi - r[j][1];
@@ -677,6 +697,7 @@ void computeAccelerations() {
         for (int i = 0; i < n-1; i++) {
             const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
             double axi = 0., ayi = 0., azi = 0.;
+            PAIR_SIMD
             for (int j = i+1; j < n; j++) {
                 const double dx = xi - r[j][0];
                 const double dy = yi - r[j][1];
