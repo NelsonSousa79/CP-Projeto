@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH -A f202500010hpcvlabuminhoa
 #SBATCH -p normal-arm
-#SBATCH -t 01:00:00
+#SBATCH -t 02:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=48

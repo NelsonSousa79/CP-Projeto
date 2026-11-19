@@ -25,6 +25,10 @@ clean:
 # O operador ?= permite substituir o valor via variável de ambiente (ex: OMP_NUM_THREADS=16 make run)
 export OMP_NUM_THREADS ?= 48
 
+# Afinidade de threads para o A64FX: distribuição limpa entre os 48 núcleos
+export OMP_PROC_BIND ?= close
+export OMP_PLACES ?= cores
+
 # Execução da simulação (depende de md, cumprindo os requisitos do enunciado)
 run: md
 	./md < inputdata.txt
