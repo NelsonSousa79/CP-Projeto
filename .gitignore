@@ -40,3 +40,6 @@ run_*.err
 *.swp
 *~
 *.Zone.Identifier
+
+# Pastas de trabalho do benchmark de variantes (só os CSV interessam)
+benchmarks/variants_*/v*/
