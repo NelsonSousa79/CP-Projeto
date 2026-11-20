@@ -26,7 +26,7 @@
 
 MODE=${1:-quick}
 # NOTA: desde a limpeza final o MD.cpp só tem a V1 (MD_VARIANT foi removido).
-# Para voltar a medir V2/V3/V4 é preciso um commit anterior (ex.: git checkout f1beb82).
+# Para voltar a medir V2/V3/V4 é preciso um commit anterior (ex.: git checkout 4941570).
 VARIANTS=${VARIANTS:-"1"}
 
 if [ "$MODE" = "full" ]; then

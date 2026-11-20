@@ -22,7 +22,7 @@
 #   REPS48=5 sbatch -t 00:40:00 scripts/bench_flags_arm.sh     # mais repetições
 
 # NOTA: usa as macros MD_VARIANT/MD_SIMD, removidas na limpeza final do MD.cpp.
-# Para repetir esta investigação é preciso um commit anterior (ex.: git checkout f1beb82).
+# Para repetir esta investigação é preciso um commit anterior (ex.: git checkout 4941570).
 REPS48=${REPS48:-3}
 
 REPO="${SLURM_SUBMIT_DIR:-$(pwd)}"
