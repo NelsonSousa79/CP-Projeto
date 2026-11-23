@@ -1,0 +1,137 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[utf8]{inputenc}
+\usepackage[portuguese]{babel}
+\usepackage{hyperref}
+\usepackage{balance}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Otimização e Paralelização OpenMP de uma Simulação de Dinâmica Molecular no Cluster Deucalion (ARM A64FX)}
+
+\author{\IEEEauthorblockN{Nelson Sousa (pg64010)}
+\IEEEauthorblockA{\textit{Departamento de Informática, Universidade do Minho} \\
+pg64010@alunos.uminho.pt}
+\and
+\IEEEauthorblockN{Diogo Campos (pg63948)}
+\IEEEauthorblockA{\textit{Departamento de Informática, Universidade do Minho} \\
+pg63948@alunos.uminho.pt}
+}
+
+\maketitle
+
+\begin{abstract}
+Este trabalho aborda a caracterização de desempenho, reestruturação algorítmica e paralelização com OpenMP de um simulador de Dinâmica Molecular (MD) para gases nobres baseado no potencial de Lennard-Jones e integrador Velocity-Verlet. Através de profiling com \texttt{perf} na partição ARM do supercomputador Deucalion (Fujitsu A64FX, 48 núcleos, SVE de 512 bits), identificou-se que mais de 95\% dos ciclos eram consumidos na função \texttt{pow()} da \texttt{libm}. A reescrita algébrica em potências inteiras de $1/r^2$, a fusão do cálculo de energia potencial no ciclo de forças (reduzindo em $3\times$ os pares avaliados face ao código original) e a paralelização com OpenMP recorrendo a redução de arrays e vetorização SIMD/SVE permitiram reduzir o tempo de execução de 5000 partículas (200 passos) de cerca de 75 minutos (estimados por extrapolação no código original) para uma média de 27.60\,s na versão sequencial otimizada e 0.739\,s com 48 threads (speedup de $37.35\times$, eficiência de 77.8\%), mantendo estrita conservação de energia.
+\end{abstract}
+
+\begin{IEEEkeywords}
+OpenMP, Dinâmica Molecular, Fujitsu A64FX, SVE 512-bit, Karp-Flatt, Lei de Amdahl, Deucalion.
+\end{IEEEkeywords}
+
+\section{Introdução e Profiling}
+A simulação de Dinâmica Molecular (MD) pelo potencial de Lennard-Jones requer a avaliação par a par de $N$ átomos, exibindo complexidade $\mathcal{O}(N^2)$ por passo temporal. No âmbito da unidade curricular de Computação Paralela, este projeto otimizou e paralelizou uma aplicação MD em C/C++ na partição ARM do supercomputador Deucalion (nós com processador Fujitsu A64FX de 48 núcleos, 1.8--2.0\,GHz, memória HBM2 e vetores SVE de 512 bits).
+
+A caracterização da versão original foi conduzida no nó \texttt{cna0044} com o compilador GCC 15.2.0 (\texttt{-O3 -march=native -g -fno-omit-frame-pointer}) e a ferramenta \texttt{perf}. Para limitar o tempo de amostragem no código não-otimizado (em que uma execução com $N=5000$ atingiu apenas 20\% em 15 minutos, extrapolando-se um total de $\sim$75 minutos), o profiling utilizou $N=500$ partículas e 200 passos, mantendo idêntico perfil relativo de complexidade $\mathcal{O}(N^2)$.
+
+A amostragem de ciclos revelou que duas rotinas concentravam 99.68\% da execução: \texttt{Potential()} (66.84\%) e \texttt{computeAccelerations()} (32.84\%). Na árvore de chamadas, mais de 95.3\% dos ciclos eram consumidos na sub-rotina \texttt{\_\_pow} da \texttt{libm}. A ausência de instruções de hardware para potências arbitrárias no A64FX força o cálculo de \texttt{pow(r, 12.0)} por séries em software, travando a auto-vetorização e introduzindo elevada latência. Além disso, a aplicação original calculava a energia potencial num ciclo retangular de $N(N-1)$ iterações e as acelerações num ciclo triangular de $N(N-1)/2$ iterações, avaliando $1.5\,N(N-1)$ pares por passo temporal.
+
+\begin{table}[htbp]
+\caption{Perfil de Execução Sequencial Original ($N=500$, Nó \texttt{cna0044})}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcc}
+\toprule
+\textbf{Função} & \textbf{Símbolo / Sub-rotina} & \textbf{\% Ciclos} & \textbf{Complex.} \\
+\midrule
+\texttt{Potential()} & Código próprio & 3.50\% & $\mathcal{O}(N^2)$ \\
+ & Sub-rotina \texttt{\_\_pow} (\texttt{libm}) & 63.34\% & -- \\
+\midrule
+\texttt{computeAccelerations()} & Código próprio & 0.88\% & $\mathcal{O}(N^2)$ \\
+ & Sub-rotina \texttt{\_\_pow} (\texttt{libm}) & 31.96\% & -- \\
+\midrule
+\texttt{VelocityVerlet()} & Cinemática $r(t)$ e $v(t)$ & 0.09\% & $\mathcal{O}(N)$ \\
+\texttt{Kinetic()} / \texttt{MeanSquaredVelocity()} & Energias cinéticas & 0.05\% & $\mathcal{O}(N)$ \\
+Outros / Inicialização & Overhead de sistema & 0.18\% & $\mathcal{O}(1)$ \\
+\bottomrule
+\end{tabular}%
+}
+\label{tab:hotspots}
+\end{table}
+
+\section{Otimizações Sequenciais e Paralelização OpenMP}
+
+\subsection{Otimizações Sequenciais}
+Substituiu-se o cálculo via \texttt{pow()} por potências inteiras do inverso do quadrado da distância: $\text{inv2} = 1.0/r_{ij}^2$, $\text{inv6} = \text{inv2}^3$, $\text{inv12} = \text{inv6}^2$. O módulo da força e o potencial passam a requerer apenas 1 divisão e multiplicações escalares. Fundiu-se o cálculo da energia potencial no ciclo triangular de forças: como cada par $(i,j)$ com $i<j$ é visitado uma vez, acumula-se $\text{Pot} \mathrel{+}= 8 \times (\text{inv12} - \text{inv6})$. O número total de pares calculados desceu de $1.5\,N(N-1)$ para $0.5\,N(N-1)$ ($3\times$ menos pares), eliminando integralmente a rotina \texttt{Potential()}.
+
+\subsection{Variantes de Paralelização OpenMP}
+A 3ª Lei de Newton ($\vec{a}_i \mathrel{+}= \vec{f}$, $\vec{a}_j \mathrel{-}= \vec{f}$) gera dependências de escrita concorrente em $\vec{a}_j$. Exploraram-se e mediram-se quatro variantes:
+\begin{itemize}
+    \item \textbf{V1 (Triangular + Redução OpenMP):} Ciclo triangular $i<j$ com buffers privados por thread via \texttt{\#pragma omp parallel for reduction(+:af[:3*n], pot) schedule(dynamic, 16)}. O runtime aloca cópias privadas e acumula-as sequencialmente sob um lock global no final da região paralela.
+    \item \textbf{V2 (Ciclo Completo $j \neq i$):} Cada partícula calcula todas as suas interações independentemente ($N(N-1)$ pares). Elimina colisões em $\vec{a}_j$, mas avalia o dobro das forças da V1, obtendo 2.41\,s com 48 threads no nó \texttt{cna0376}.
+    \item \textbf{V3 (Blocos por Rondas):} Divisão em $2 \times n_{\text{threads}}$ blocos segundo o método do círculo (calendário de campeonato). Sem conflitos de escrita e sem buffers privados, mas requer uma barreira de sincronização por ronda.
+    \item \textbf{V4 (Redução Manual em Paralelo):} Como a V1, mas com buffers manuais onde a redução final de $\vec{a}$ é paralelizada por fatias entre as threads. Obteve 0.736\,s com 48 threads (job 2251910 no \texttt{cna1209}), demonstrando que a acumulação final sob lock da V1 não é o estrangulamento principal para este tamanho de problema.
+\end{itemize}
+Adotou-se a **V1** como solução final pela sua simplicidade, escalabilidade e menor consumo de memória face à V4.
+
+\subsection{Vetorização SIMD e Ajuste Microarquitetural SVE}
+No ciclo interno anotou-se \texttt{\#pragma omp simd reduction(+:axi, ayi, azi, pot)}. Sem esta diretiva, o compilador impõe uma soma estrita pela ordem original via instrução \texttt{FADDA}, que é lenta no A64FX. A diretiva autoriza somas parciais por lane vetorial, descendo a média de 49 para 23 ciclos por par. Acrescentou-se a flag \texttt{-msve-vector-bits=512}, permitindo ao GCC 15.2.0 gerar código SVE de comprimento fixo de 512 bits: no nó \texttt{cna1209} (job 2251910), o tempo com 48 threads desceu de 1.138\,s para 0.736\,s.
+
+\section{Resultados Experimentais e Discussão}
+\balance
+Os ensaios foram realizados na partição \texttt{normal-arm} da Deucalion com $N=5000$ átomos de Argon e 201 passos (5 repetições por configuração). A validação numérica com \texttt{validate.py} confirmou concordância perfeita ($\text{diff} = 0.000$) nas médias de temperatura (131.455\,K), pressão ($1.310 \times 10^8$\,Pa), $PV/nT$ e compressibilidade $Z$, com erro relativo máximo em energia total de $5.31 \times 10^{-13}$.
+
+\begin{table}[htbp]
+\caption{Escalabilidade Forte na Deucalion (ARM A64FX, 48 núcleos)}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{rcccc}
+\toprule
+\textbf{Threads ($p$)} & \textbf{Tempo Médio (s)} & \textbf{Desvio (s)} & \textbf{Speedup ($S_p$)} & \textbf{Eficiência ($E_p$)} \\
+\midrule
+1  & 27.6020 & 0.0078 & $1.00\times$ & 100.0\% \\
+2  & 13.8478 & 0.0031 & $1.99\times$ & 99.7\% \\
+4  & 6.9378  & 0.0026 & $3.98\times$ & 99.5\% \\
+8  & 3.4924  & 0.0021 & $7.90\times$ & 98.8\% \\
+12 & 2.3500  & 0.0009 & $11.75\times$ & 97.9\% \\
+16 & 1.7840  & 0.0005 & $15.47\times$ & 96.7\% \\
+24 & 1.2254  & 0.0004 & $22.52\times$ & 93.9\% \\
+32 & 0.9588  & 0.0002 & $28.79\times$ & 90.0\% \\
+\textbf{48} & \textbf{0.7391} & \textbf{0.0124} & \textbf{37.35}$\times$ & \textbf{77.8\%} \\
+\bottomrule
+\end{tabular}%
+}
+\label{tab:scalability}
+\end{table}
+
+A Fig.~\ref{fig:desempenho} apresenta as curvas de speedup e eficiência. As rotinas \texttt{VelocityVerlet}, \texttt{Kinetic} e \texttt{MeanSquaredVelocity} estão paralelizadas com OpenMP; a única fração estritamente sequencial reside nas operações de I/O em disco (\texttt{fprintf} dos ficheiros de trajetória).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\columnwidth]{figuras/speedup_eficiencia.png}
+\caption{Curvas de Speedup e Eficiência Paralela na Deucalion (1 a 48 threads).}
+\label{fig:desempenho}
+\end{figure}
+
+Para avaliar as fontes de ineficiência utilizou-se a métrica de Karp-Flatt, dada por $e = \frac{1/S_p - 1/p}{1 - 1/p}$. A fração serial equivalente obtida foi de $0.0017$ ($p=8$), $0.0023$ ($p=16$), $0.0036$ ($p=32$) e $0.0061$ ($p=48$). O facto de $e$ crescer monotonicamente com $p$ confirma que a perda de eficiência para 48 threads decorre de overheads concorrentes e de arquitetura (tráfego de barramento e coerência L2 entre os 4 grupos CMG do socket A64FX e desbalanceamento residual no ciclo triangular), e não de uma fração sequencial rígida do código.
+
+\section{Conclusão}
+A reestruturação algorítmica e a paralelização OpenMP da simulação MD permitiram atingir um tempo médio de 0.739\,s com 48 núcleos (speedup de $37.35\times$ face à versão sequencial otimizada de 27.60\,s). O ganho resultou da eliminação da sobrecarga da função \texttt{pow()}, da redução em $3\times$ no número de pares avaliados através da fusão de ciclos, da paralelização triangular com redução de arrays (V1) e da vetorização SVE com registos fixos de 512 bits.
+
+\begin{thebibliography}{00}
+\bibitem{allen} M. P. Allen and D. J. Tildesley, \textit{Computer Simulation of Liquids}, 2nd ed. Oxford University Press, 2017.
+\bibitem{openmp} OpenMP Architecture Review Board, \textit{OpenMP API Specification}, v5.2, 2021.
+\bibitem{a64fx} Fujitsu Limited, \textit{Fujitsu Supercomputer PRIMEHPC A64FX Manual}, 2020.
+\bibitem{karp} A. H. Karp and H. P. Flatt, ``Measuring parallel processor performance,'' \textit{CACM}, vol. 33, no. 5, pp. 539--543, 1990.
+\end{thebibliography}
+
+\end{document}
