@@ -119,7 +119,7 @@ Os ensaios foram realizados na partição \texttt{normal-arm} da Deucalion com $
 \label{tab:scalability}
 \end{table}
 
-A Fig.~\ref{fig:desempenho} mostra o speedup e a eficiência. As restantes rotinas por passo também estão paralelizadas; ficam sequenciais a inicialização, a limpeza de $\vec{a}$ e o \texttt{fprintf} de cada passo.
+A Fig.~\ref{fig:desempenho} mostra o speedup e a eficiência. A versão compilada sem OpenMP (com \texttt{-fopenmp-simd}, mesma vetorização) demorou 28.0\,s, mais do que os 27.60\,s com 1 thread; esta é, portanto, a melhor versão sequencial e serve de base ao speedup. As restantes rotinas por passo também estão paralelizadas; ficam sequenciais a inicialização, a limpeza de $\vec{a}$ e o \texttt{fprintf} de cada passo.
 
 \begin{figure}[t]
 \centering
