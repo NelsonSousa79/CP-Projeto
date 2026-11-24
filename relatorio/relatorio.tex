@@ -34,19 +34,19 @@ pg63948@alunos.uminho.pt}
 \maketitle
 
 \begin{abstract}
-Este trabalho aborda a caracterização de desempenho, reestruturação algorítmica e paralelização com OpenMP de um simulador de Dinâmica Molecular (MD) para gases nobres baseado no potencial de Lennard-Jones e integrador Velocity-Verlet. Através de profiling com \texttt{perf} na partição ARM do supercomputador Deucalion (Fujitsu A64FX, 48 núcleos, SVE de 512 bits), identificou-se que mais de 95\% dos ciclos eram consumidos na função \texttt{pow()} da \texttt{libm}. A reescrita algébrica em potências inteiras de $1/r^2$, a fusão do cálculo de energia potencial no ciclo de forças (reduzindo em $3\times$ os pares avaliados face ao código original) e a paralelização com OpenMP recorrendo a redução de arrays e vetorização SIMD/SVE permitiram reduzir o tempo de execução de 5000 partículas (200 passos) de cerca de 75 minutos (estimados por extrapolação no código original) para uma média de 27.60\,s na versão sequencial otimizada e 0.739\,s com 48 threads (speedup de $37.35\times$, eficiência de 77.8\%), mantendo estrita conservação de energia.
+Este trabalho otimiza e paraleliza com OpenMP um simulador de Dinâmica Molecular (potencial de Lennard-Jones, integrador Velocity-Verlet) na partição ARM do supercomputador Deucalion (Fujitsu A64FX, 48 núcleos, SVE de 512 bits). O profiling com \texttt{perf} mostrou que mais de 95\% dos ciclos eram gastos na função \texttt{pow()} da \texttt{libm}. A reescrita em potências inteiras de $1/r^2$, a fusão do cálculo do potencial no ciclo de forças ($3\times$ menos pares), a redução de arrays em OpenMP e a vetorização SVE reduziram o tempo para 5000 partículas (200 passos) de $\sim$75 minutos (estimado) para 27.60\,s com 1 thread e 0.739\,s com 48 (speedup de $37.35\times$, eficiência de 77.8\%), com resultados validados contra a versão original.
 \end{abstract}
 
 \begin{IEEEkeywords}
-OpenMP, Dinâmica Molecular, Fujitsu A64FX, SVE 512-bit, Karp-Flatt, Deucalion.
+OpenMP, Dinâmica Molecular, Fujitsu A64FX, SVE 512-bit, Lei de Amdahl, Karp-Flatt, Roofline, Deucalion.
 \end{IEEEkeywords}
 
 \section{Introdução e Profiling}
-A simulação de Dinâmica Molecular (MD) pelo potencial de Lennard-Jones requer a avaliação par a par de $N$ átomos~\cite{allen}, exibindo complexidade $\mathcal{O}(N^2)$ por passo temporal. No âmbito da unidade curricular de Computação Paralela, este projeto otimizou e paralelizou uma aplicação MD em C/C++ na partição ARM do supercomputador Deucalion (nós com processador Fujitsu A64FX de 48 núcleos, 1.8--2.0\,GHz, memória HBM2 e vetores SVE de 512 bits)~\cite{a64fx}.
+A simulação de Dinâmica Molecular (MD) pelo potencial de Lennard-Jones avalia todos os pares de $N$ átomos, com custo $\mathcal{O}(N^2)$ por passo. Este projeto otimizou e paralelizou uma aplicação MD em C/C++ na partição ARM do Deucalion (nós com processador Fujitsu A64FX de 48 núcleos, 1.8--2.0\,GHz, memória HBM2 e vetores SVE de 512 bits)~\cite{a64fx}.
 
-A caracterização da versão original foi conduzida no nó \texttt{cna0044} com o compilador GCC 15.2.0 (\texttt{-O3 -march=native -g -fno-omit-frame-pointer}) e a ferramenta \texttt{perf}. Para limitar o tempo de amostragem no código não-otimizado (em que uma execução com $N=5000$ atingiu apenas 20\% em 15 minutos, extrapolando-se um total de $\sim$75 minutos), o profiling utilizou $N=500$ partículas e 200 passos, mantendo idêntico perfil relativo de complexidade $\mathcal{O}(N^2)$.
+A caracterização da versão original foi conduzida no nó \texttt{cna0044} com o compilador GCC 15.2.0 (\texttt{-O3 -march=native -g -fno-omit-frame-pointer}) e a ferramenta \texttt{perf}. Como o código original é muito lento (com $N=5000$ chegou a 20\% em 15 minutos, $\sim$75 minutos no total), o profiling usou $N=500$ partículas e 200 passos.
 
-A amostragem de ciclos revelou que duas rotinas concentravam 99.68\% da execução: \texttt{Potential()} (66.84\%) e \texttt{computeAccelerations()} (32.84\%). Na árvore de chamadas, mais de 95.3\% dos ciclos eram consumidos na sub-rotina \texttt{\_\_pow} da \texttt{libm}. A ausência de instruções de hardware para potências arbitrárias no A64FX força o cálculo de \texttt{pow(r, 12.0)} por séries em software, travando a auto-vetorização e introduzindo elevada latência. Além disso, a aplicação original calculava a energia potencial num ciclo retangular de $N(N-1)$ iterações e as acelerações num ciclo triangular de $N(N-1)/2$ iterações, avaliando $1.5\,N(N-1)$ pares por passo temporal.
+A amostragem de ciclos revelou que duas rotinas concentravam 99.68\% da execução: \texttt{Potential()} (66.84\%) e \texttt{computeAccelerations()} (32.84\%). Na árvore de chamadas, mais de 95.3\% dos ciclos eram consumidos na sub-rotina \texttt{\_\_pow} da \texttt{libm}. O \texttt{pow()} genérico é calculado em software e impede a vetorização. Além disso, a aplicação original calculava a energia potencial num ciclo retangular de $N(N-1)$ iterações e as acelerações num ciclo triangular de $N(N-1)/2$ iterações, avaliando $1.5\,N(N-1)$ pares por passo temporal.
 
 \begin{table}[htbp]
 \caption{Perfil de Execução Sequencial Original ($N=500$, Nó \texttt{cna0044})}
@@ -82,19 +82,19 @@ A 3ª Lei de Newton ($\vec{a}_i \mathrel{+}= \vec{f}$, $\vec{a}_j \mathrel{-}= \
     \item \textbf{V1 (Triangular + Redução OpenMP):} Ciclo triangular $i<j$ com buffers privados por thread:
     \codeblock{\#pragma omp parallel for \\ \ \ reduction(+:af[:3*n], pot) \\ \ \ schedule(dynamic, 16)}
     O runtime aloca cópias privadas e acumula-as sequencialmente sob um lock global no final da região paralela~\cite{openmp}.
-    \item \textbf{V2 (Ciclo Completo $j \neq i$):} Cada partícula calcula todas as suas interações independentemente ($N(N-1)$ pares). Elimina colisões em $\vec{a}_j$, mas avalia o dobro das forças da V1, obtendo 2.42\,s com 48 threads, contra 1.13\,s da V1 nas mesmas condições (job 2251910, nó \texttt{cna1209}).
-    \item \textbf{V3 (Blocos por Rondas):} Divisão em $n_b = 2 \times n_{\text{threads}}$ blocos segundo o método do círculo (calendário de campeonato). Sem conflitos de escrita e sem buffers privados, mas requer uma barreira de sincronização por ronda. Não foi incluída na campanha de medições: cada passo exige $n_b - 1$ rondas, cada uma terminada por uma barreira, um custo de sincronização que cresce com o número de threads.
-    \item \textbf{V4 (Redução Manual em Paralelo):} Como a V1, mas com buffers manuais onde a redução final de $\vec{a}$ é paralelizada por fatias entre as threads. Obteve 0.736\,s com 48 threads (job 2251910 no \texttt{cna1209}), demonstrando que a acumulação final sob lock da V1 não é o estrangulamento principal para este tamanho de problema.
+    \item \textbf{V2 (Ciclo Completo $j \neq i$):} Cada partícula calcula todas as suas interações independentemente ($N(N-1)$ pares). Elimina colisões em $\vec{a}_j$, mas avalia o dobro das forças da V1, obtendo 2.42\,s com 48 threads, contra 1.13\,s da V1 nas mesmas condições (job 2251910, nó \texttt{cna1209}, ainda sem \texttt{-msve-vector-bits=512}).
+    \item \textbf{V3 (Blocos por Rondas):} $n_b = 2 \times n_{\text{threads}}$ blocos emparelhados pelo método do círculo, sem conflitos nem buffers privados, mas com $n_b - 1$ barreiras por passo, um custo que cresce com o número de threads. Não foi medida.
+    \item \textbf{V4 (Redução Manual em Paralelo):} Como a V1, mas com buffers manuais onde a redução final de $\vec{a}$ é paralelizada por fatias entre as threads. Obteve 0.736\,s com 48 threads (job 2251910 no \texttt{cna1209}), mostrando que a junção sob lock da V1 não é o estrangulamento principal.
 \end{itemize}
-Adotou-se a \textbf{V1} como solução final: na campanha de comparação V1/V4 (SVE de 512 bits, 48 threads, 5 repetições, nó \texttt{cna1209}) obteve 0.732\,s contra 0.736\,s da V4, com código mais simples e menos memória.
+Adotou-se a \textbf{V1} como solução final: na campanha de comparação V1/V4 (SVE de 512 bits, 48 threads, 5 repetições, nó \texttt{cna1209}) obteve 0.732\,s contra 0.736\,s da V4, com código mais simples e menos memória. O código das variantes V2--V4 está no histórico do repositório Git do grupo (commit \texttt{4941570}).
 
 \subsection{Vetorização SIMD e Ajuste Microarquitetural SVE}
 No ciclo interno anotou-se:
 \codeblock{\#pragma omp simd reduction(+:axi, ayi, azi, pot)}
-Sem esta diretiva, o compilador só pode vetorizar as somas pela ordem original, através da instrução \texttt{FADDA}, que é lenta no A64FX; a diretiva autoriza somas parciais por \emph{lane} vetorial. Acrescentou-se ainda a flag \texttt{-msve-vector-bits=512}, que permite ao GCC 15.2.0 gerar código SVE de comprimento fixo de 512 bits. No job 2251910 (nó \texttt{cna1209}, medido na V4), com 1 thread o tempo passou de 61.8\,s para 48.5\,s com a diretiva ($\sim$49 para $\sim$39 ciclos por par) e para 28.4\,s com a flag ($\sim$23 ciclos por par); com 48 threads, a flag baixou o tempo de 1.138\,s para 0.736\,s.
+Sem esta diretiva, o compilador só pode vetorizar as somas pela ordem original, através da instrução \texttt{FADDA}, que é lenta no A64FX; a diretiva autoriza somas parciais por \emph{lane} vetorial. A flag \texttt{-msve-vector-bits=512} permite ao GCC gerar código SVE de comprimento fixo. No job 2251910 (nó \texttt{cna1209}, medido na V4), com 1 thread o tempo passou de 61.8\,s para 48.5\,s com a diretiva ($\sim$49 para $\sim$39 ciclos por par) e para 28.4\,s com a flag ($\sim$23 ciclos por par); com 48 threads, a flag baixou o tempo de 1.138\,s para 0.736\,s.
 
 \section{Resultados Experimentais e Discussão}
-Os ensaios foram realizados na partição \texttt{normal-arm} da Deucalion com $N=5000$ átomos de Argon e 201 passos (5 repetições por configuração). A validação numérica com \texttt{validate.py} confirmou concordância perfeita ($\text{diff} = 0.000$) nas médias de temperatura (131.455\,K), pressão ($1.310 \times 10^8$\,Pa), $PV/nT$ e compressibilidade $Z$, com erro relativo máximo em energia total de $5.31 \times 10^{-13}$.
+Os ensaios foram realizados na partição \texttt{normal-arm} da Deucalion com $N=5000$ átomos de Argon e 201 passos (5 repetições por configuração). O \texttt{validate.py} confirmou médias finais ($T$, $P$, $PV/nT$, $Z$) iguais às do código original e um erro relativo máximo na energia total de $5.31 \times 10^{-13}$.
 
 \begin{table}[htbp]
 \caption{Escalabilidade Forte na Deucalion (ARM A64FX, 48 núcleos)}
@@ -119,25 +119,30 @@ Os ensaios foram realizados na partição \texttt{normal-arm} da Deucalion com $
 \label{tab:scalability}
 \end{table}
 
-A Fig.~\ref{fig:desempenho} mostra o speedup e a eficiência. Além do ciclo de pares, estão também paralelizadas com OpenMP as rotinas \texttt{VelocityVerlet}, \texttt{Kinetic} e \texttt{MeanSquaredVelocity}; as partes sequenciais restantes são a inicialização (\texttt{initialize}, \texttt{gaussdist}), a limpeza do vetor de acelerações antes do ciclo de pares e a escrita, em cada passo, de uma linha em \texttt{cp\_output.txt} (\texttt{fprintf}).
+A Fig.~\ref{fig:desempenho} mostra o speedup e a eficiência. As restantes rotinas por passo também estão paralelizadas; ficam sequenciais a inicialização, a limpeza de $\vec{a}$ e o \texttt{fprintf} de cada passo.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.92\columnwidth]{figuras/speedup_eficiencia.png}
+\includegraphics[width=0.85\columnwidth]{figuras/speedup_eficiencia.png}
 \caption{Curvas de Speedup e Eficiência Paralela na Deucalion (1 a 48 threads).}
 \label{fig:desempenho}
 \end{figure}
 
-Para avaliar as fontes de ineficiência utilizou-se a métrica de Karp-Flatt~\cite{karp}, $e = \frac{1/S_p - 1/p}{1 - 1/p}$. A fração serial equivalente obtida foi de $0.0018$ ($p=4$), $0.0017$ ($p=8$), $0.0023$ ($p=16$), $0.0036$ ($p=32$) e $0.0061$ ($p=48$). Como $e$ cresce com $p$ a partir de $p=4$, a perda de eficiência com 48 threads deve-se a overheads que aumentam com o número de threads, e não a uma fração sequencial fixa. Atribuímo-la provavelmente ao tráfego e à coerência da cache L2 entre os 4 CMG do A64FX e ao desbalanceamento residual do ciclo triangular; a V4 mostra que a junção das cópias privadas sob lock não é a causa principal.
+A fração serial de Karp-Flatt~\cite{karp}, $e = \frac{1/S_p - 1/p}{1 - 1/p}$, é de $0.0018$ ($p=4$), $0.0017$ ($p=8$), $0.0023$ ($p=16$), $0.0036$ ($p=32$) e $0.0061$ ($p=48$). Como $e$ cresce com $p$ a partir de $p=4$, a perda de eficiência vem de overheads que aumentam com o número de threads, e não de uma fração sequencial fixa. Atribuímo-la provavelmente ao tráfego e à coerência da cache L2 entre os 4 CMG do A64FX e ao desbalanceamento residual do ciclo triangular; a V4 mostra que a junção das cópias privadas sob lock não é a causa principal.
+
+A Lei de Amdahl~\cite{amdahl} com a fração serial medida com poucas threads ($s \approx 0.0017$) prevê $S_{16}=15.6$, $S_{32}=30.4$ e $S_{48}=44.4$, contra $15.47$, $28.79$ e $37.35$ medidos. O modelo acerta até 16 threads (99\%) e afasta-se a partir daí (84\% com $p=48$), o que confirma o overhead crescente indicado pelo Karp-Flatt.
+
+Com $\sim$28 operações de vírgula flutuante por par e $2.52 \times 10^9$ pares por execução, obtêm-se 2.56\,GFLOP/s com 1 thread e 95.6\,GFLOP/s com 48, cerca de 4\% e 3\% do pico do A64FX (64\,GFLOP/s por núcleo, 3.07\,TFLOP/s por nó, a 2.0\,GHz). Pelo modelo roofline~\cite{roofline}, mesmo que cada par fosse à memória (72\,B: ler $\vec{r}_j$, ler e escrever $\vec{a}_j$), a intensidade aritmética de $\sim$0.39\,FLOP/B com os 1\,TB/s da HBM2 permitiria $\sim$400\,GFLOP/s; e os $\sim$240\,KB de cada thread cabem na L2 de 8\,MB por CMG. O kernel é limitado pela computação, não pela memória; a distância ao pico deve-se provavelmente à divisão por par, não segmentada no A64FX, e aos acessos com passo 3 a $\vec{a}_j$ (layout AoS).
 
 \section{Conclusão}
-A reestruturação algorítmica e a paralelização OpenMP da simulação MD permitiram atingir um tempo médio de 0.739\,s com 48 núcleos (speedup de $37.35\times$ face à versão sequencial otimizada de 27.60\,s). O ganho resultou da eliminação da sobrecarga da função \texttt{pow()}, da redução em $3\times$ no número de pares avaliados através da fusão de ciclos, da paralelização triangular com redução de arrays (V1) e da vetorização SVE com registos fixos de 512 bits.
+Com 48 núcleos o tempo médio é de 0.739\,s ($37.35\times$ face aos 27.60\,s com 1 thread), graças à eliminação do \texttt{pow()}, à fusão de ciclos ($3\times$ menos pares), à redução de arrays OpenMP (V1) e à vetorização SVE de 512 bits. Os modelos indicam que o limite restante é o overhead paralelo com muitas threads e o custo de cálculo por par, e não a memória.
 
 \begin{thebibliography}{00}
-\bibitem{allen} M. P. Allen and D. J. Tildesley, \textit{Computer Simulation of Liquids}, 2nd ed. Oxford University Press, 2017.
 \bibitem{openmp} OpenMP Architecture Review Board, \textit{OpenMP API Specification}, v5.2, 2021.
 \bibitem{a64fx} Fujitsu Limited, \textit{Fujitsu Supercomputer PRIMEHPC A64FX Manual}, 2020.
 \bibitem{karp} A. H. Karp and H. P. Flatt, ``Measuring parallel processor performance,'' \textit{CACM}, vol. 33, no. 5, pp. 539--543, 1990.
+\bibitem{amdahl} G. M. Amdahl, ``Validity of the single processor approach to achieving large scale computing capabilities,'' in \textit{AFIPS Spring Joint Computer Conf.}, 1967, pp. 483--485.
+\bibitem{roofline} S. Williams, A. Waterman, and D. Patterson, ``Roofline: an insightful visual performance model for multicore architectures,'' \textit{CACM}, vol. 52, no. 4, pp. 65--76, 2009.
 \end{thebibliography}
 
 \end{document}

@@ -57,8 +57,6 @@ double v[MAXPART][3];
 double a[MAXPART][3];
 //  Force
 double F[MAXPART][3];
-//  Energia potencial das posições atuais, calculada em computeAccelerations()
-//  (substitui a função Potential(): mesmas posições, mesmos pares)
 double Epot;
 
 // atom type
@@ -316,7 +314,7 @@ int main()
         //  We would also like to use the IGL to try to see if we can extract the gas constant
         mvs = MeanSquaredVelocity();
         KE = Kinetic();
-        PE = Epot;   // calculada em computeAccelerations() (dentro de VelocityVerlet)
+        PE = Epot;
         
         // Temperature from Kinetic Theory
         Temp = m*mvs/(3*kB) * TempFac;
@@ -416,7 +414,6 @@ void initialize() {
 
 
 //  Function to calculate the averaged velocity squared
-//  [OpenMP] redução escalar sobre v (só leitura)
 double MeanSquaredVelocity() { 
     
     double vx2 = 0;
@@ -434,7 +431,6 @@ double MeanSquaredVelocity() {
 }
 
 //  Function to calculate the kinetic energy of the system
-//  [OpenMP] redução escalar sobre v (só leitura)
 double Kinetic() {
     
     double kin = 0.;
@@ -452,20 +448,6 @@ double Kinetic() {
 //   Uses the derivative of the Lennard-Jones potential to calculate
 //   the forces on each atom.  Then uses a = F/m to calculate the
 //   accelleration of each atom.
-//
-//   [Otimização] Também calcula a energia potencial (Epot) no mesmo ciclo de pares,
-//   substituindo a antiga Potential(): as posições r não mudam entre as duas chamadas.
-//   [Otimização] pow() substituído por multiplicações de 1/r^2 (sigma = epsilon = 1):
-//       f   = 24 (2 r^-14 - r^-8)  = 24 * inv8 * (2*inv6 - 1)
-//       pot = 4 (r^-12 - r^-6)     = 4 * inv6 * (inv6 - 1)    por par ordenado
-//   Cada par i<j é visitado uma vez -> fator 2 face ao Potential() original (pares i!=j).
-//
-//   [OpenMP] Ciclo triangular i<j (3.ª lei de Newton: cada par calculado uma vez).
-//   a[j] é escrito por iterações i diferentes -> data race se partilhado. Cada thread
-//   acumula numa cópia privada de a[] (cláusula reduction de arrays) e o OpenMP
-//   soma as cópias no fim do ciclo. Alternativas estudadas e medidas (ver relatório):
-//   ciclo completo j!=i sem conflitos (2x interações), blocos por rondas (uma
-//   barreira por ronda) e redução manual em paralelo — todas iguais ou mais lentas.
 void computeAccelerations() {
     const int n = N;
     double pot = 0.;
@@ -473,18 +455,12 @@ void computeAccelerations() {
 
     for (int i = 0; i < 3*n; i++) af[i] = 0.;
 
-    // schedule(dynamic): a iteração i tem n-1-i pares -> carga desigual
 #pragma omp parallel for default(none) shared(r) firstprivate(n) \
         reduction(+:af[:3*n], pot) schedule(dynamic, 16)
     for (int i = 0; i < n-1; i++) {
         const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
-        double axi = 0., ayi = 0., azi = 0.;   // a[i] acumulado em registos
+        double axi = 0., ayi = 0., azi = 0.;
 
-        // [Vetorização] Sem esta diretiva, as somas axi/ayi/azi/pot só podem ser
-        // vetorizadas pela ordem original (no A64FX: instrução FADDA, lenta).
-        // "omp simd reduction" autoriza somas parciais por lane, só neste ciclo
-        // (sem -ffast-math). Com -msve-vector-bits=512 (Makefile) o kernel passou
-        // de 49 para 23 ciclos por par no A64FX.
 #pragma omp simd reduction(+:axi, ayi, azi, pot)
         for (int j = i+1; j < n; j++) {
             const double dx = xi - r[j][0];
@@ -505,7 +481,7 @@ void computeAccelerations() {
         af[3*i+1] += ayi;
         af[3*i+2] += azi;
     }
-    Epot = 8.0 * epsilon * pot;    // 2 (pares ordenados) x 4 epsilon
+    Epot = 8.0 * epsilon * pot;
 }
 
 // returns sum of dv/dt*m/A (aka Pressure) from elastic collisions with walls
@@ -513,8 +489,7 @@ double VelocityVerlet(double dt, int iter, FILE *fp) {
     
     double psum = 0.;
     
-    //  (A) Update positions and velocity with current velocity and acceleration
-    //  [OpenMP] cada partícula é independente
+    //  Update positions and velocity with current velocity and acceleration
 #pragma omp parallel for default(none) shared(r, v, a, N) firstprivate(dt) schedule(static)
     for (int i=0; i<N; i++) {
         for (int j=0; j<3; j++) {
@@ -522,14 +497,11 @@ double VelocityVerlet(double dt, int iter, FILE *fp) {
             v[i][j] += 0.5*a[i][j]*dt;
         }
     }
-    //  (barreira implícita no fim do parallel for: (B) lê todas as posições)
 
-    //  (B) Update accellerations from updated positions (e Epot)
+    //  Update accellerations from updated positions
     computeAccelerations();
 
-    //  (C)+(D) Update velocity with updated acceleration + elastic walls
-    //  [Otimização] os dois ciclos originais foram fundidos (mesmo i, mesmo j)
-    //  [OpenMP] independente por partícula; psum é uma redução
+    //  Update velocity with updated acceleration
 #pragma omp parallel for default(none) shared(v, a, r, N, L, m) firstprivate(dt) \
         reduction(+:psum) schedule(static)
     for (int i=0; i<N; i++) {
