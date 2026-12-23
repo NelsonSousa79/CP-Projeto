@@ -27,6 +27,7 @@
 #include<stdlib.h>
 #include<math.h>
 #include<string.h>
+#include<time.h>
 
 
 // Number of particles
@@ -48,7 +49,7 @@ double L;
 double Tinit;  //2;
 //  Vectors!
 //
-const int MAXPART=5001;
+const int MAXPART=100001;
 //  Position
 double r[MAXPART][3];
 //  Velocity
@@ -80,8 +81,12 @@ double MeanSquaredVelocity();
 //  Compute total kinetic energy from particle mass and velocities
 double Kinetic();
 
-int main()
+//  Wall-clock time in seconds
+double wallTime();
+
+int main(int argc, char *argv[])
 {
+    const double tStart = wallTime();
     
     //  variable delcarations
     int i;
@@ -215,6 +220,16 @@ int main()
 #else
     N = N_PARTICLES;
 #endif
+    //  Optional argument: number of particles (./md 20000 < inputdata.txt)
+    if (argc > 1) {
+        char *end;
+        const long nArg = strtol(argv[1], &end, 10);
+        if (end == argv[1] || *end != '\0' || nArg < 2 || nArg >= MAXPART) {
+            fprintf(stderr, "\n  INVALID NUMBER OF PARTICLES '%s' (2 TO %i)\n", argv[1], MAXPART-1);
+            exit(1);
+        }
+        N = (int) nArg;
+    }
     Vol = N/(rho*NA);
     
     Vol /= VolFac;
@@ -222,8 +237,8 @@ int main()
     //  Limiting N to MAXPART for practical reasons
     if (N>=MAXPART) {
         
-        printf("\n\n\n  MAXIMUM NUMBER OF PARTICLES IS %i\n\n  PLEASE ADJUST YOUR INPUT FILE ACCORDINGLY \n\n", MAXPART);
-        exit(0);
+        printf("\n\n\n  MAXIMUM NUMBER OF PARTICLES IS %i\n\n  PLEASE ADJUST YOUR INPUT FILE ACCORDINGLY \n\n", MAXPART-1);
+        exit(1);
         
     }
     //  Check to see if the volume makes sense - is it too small?
@@ -285,6 +300,7 @@ int main()
     int tenp = floor(NumTime/10);
     fprintf(ofp,"  time (s)              T(t) (K)              P(t) (Pa)           Kinetic En. (n.u.)     Potential En. (n.u.) Total En. (n.u.)\n");
     printf("  PERCENTAGE OF CALCULATION COMPLETE:\n  [");
+    const double tLoop = wallTime();
     for (i=0; i<NumTime+1; i++) {
         
         //  This just prints updates on progress of the calculation for the users convenience
@@ -333,6 +349,8 @@ int main()
         
     }
     
+    const double loopTime = wallTime() - tLoop;
+    
     // Because we have calculated the instantaneous temperature and pressure,
     // we can take the average over the whole simulation here
     Pavg /= NumTime;
@@ -361,7 +379,16 @@ int main()
     fclose(ofp);
     fclose(afp);
     
+    printf("\n  TIMING N=%i total_s=%.6f loop_s=%.6f\n", N, wallTime() - tStart, loopTime);
+    
     return 0;
+}
+
+
+double wallTime() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + 1e-9*ts.tv_nsec;
 }
 
 

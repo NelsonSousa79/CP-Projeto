@@ -30,11 +30,20 @@ make run
 # Executar com outro número de threads (ex: 8 threads)
 OMP_NUM_THREADS=8 make run
 
+# Executar com outro número de átomos (por omissão 5000, máximo 100000)
+./md 20000 < inputdata.txt
+
 # Compilar com símbolos para profiling (perf)
 make prof
 
 # Limpar executáveis e ficheiros gerados
 make clean
+```
+
+No fim, o programa escreve uma linha com o tempo total e o tempo do ciclo de simulação, em segundos:
+
+```
+TIMING N=5000 total_s=1.288512 loop_s=1.269841
 ```
 
 ---
