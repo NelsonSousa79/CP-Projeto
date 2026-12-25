@@ -1,0 +1,6 @@
+versao,maquina,N,nos,processos,threads,rep,t_total,t_ciclo,commit,validacao
+omp_f1,cna0046,7071,1,1,48,1,NA,NA,8d459dd,REF
+omp_f1,cna0046,10000,1,1,48,1,NA,NA,8d459dd,REF
+omp_f1,cna0046,14142,1,1,48,1,NA,NA,8d459dd,REF
+omp_f1,cna0046,20000,1,1,48,1,NA,NA,8d459dd,REF
+omp_f1,cna0046,40000,1,1,48,1,NA,NA,8d459dd,REF
