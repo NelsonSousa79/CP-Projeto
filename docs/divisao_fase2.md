@@ -43,7 +43,7 @@ Fazer isto antes de separar os ramos, para as duas versões serem comparáveis.
 
 ## Diogo: CUDA
 
-Ramo `f2/cuda`, ficheiro `src/MD_cuda.cu`.
+Ramo `f2/cuda`, ficheiro `src/MD_cuda.cu`. Os pontos 1 a 3 estão escritos e o script da campanha está pronto; falta medir numa GPU. Ver [cuda.md](cuda.md).
 
 1. **G1, versão simples.** Uma thread por átomo `i`, a percorrer todos os `j ≠ i`, como a V2 (commit `4941570`). Cada thread só escreve o seu `a[i]`, logo não há data races. Faz o dobro dos pares, e o fator de `Epot` passa de 8 para 4.
 2. **Tudo na GPU.** `r`, `v` e `a` ficam na GPU durante toda a simulação, incluindo a integração. Em cada passo só voltam ao CPU `Epot`, a energia cinética, a velocidade média e a pressão.

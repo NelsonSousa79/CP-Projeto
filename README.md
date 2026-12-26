@@ -33,6 +33,9 @@ OMP_NUM_THREADS=8 make run
 # Executar com outro número de átomos (por omissão 5000, máximo 100000)
 ./md 20000 < inputdata.txt
 
+# Compilar a versão CUDA (precisa do nvcc; ver docs/cuda.md)
+make md_cuda
+
 # Compilar com símbolos para profiling (perf)
 make prof
 
