@@ -1,6 +1,7 @@
 # Executáveis
 md
 md_prof
+md_cuda
 
 # Ficheiros objeto e binários
 *.o
@@ -44,3 +45,4 @@ run_*.err
 # Pastas de trabalho do benchmark de variantes (só os CSV interessam)
 benchmarks/variants_*/v*/
 benchmarks/flags_*/*/
+benchmarks/cuda_*/*/
