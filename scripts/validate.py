@@ -78,6 +78,9 @@ def compare(baseline_dir, test_dir, rtol=1e-4, atol=1e-4):
 
     print("\n[1] Comparação de Médias Finais:")
     all_ok = True
+    if avg_base["N"] != avg_test["N"]:
+        print(f"  - N       : Base={avg_base['N']} | Teste={avg_test['N']} -> FALHA (N diferente!)")
+        all_ok = False
     for key in ["T_avg", "P_avg", "PV_nT", "Z"]:
         vb = avg_base[key]
         vt = avg_test[key]
@@ -96,8 +99,12 @@ def compare(baseline_dir, test_dir, rtol=1e-4, atol=1e-4):
     out_test = read_output(f_out_test)
 
     if not out_base or not out_test:
-        print(f"\nAVISO: Ficheiros de série temporal não encontrados para comparação passo a passo.")
+        print(f"\nERRO: Ficheiros de série temporal não encontrados para comparação passo a passo.")
+        all_ok = False
     else:
+        if len(out_base) != len(out_test):
+            print(f"\nERRO: Número de passos diferente (Base={len(out_base)}, Teste={len(out_test)})!")
+            all_ok = False
         num_steps = min(len(out_base), len(out_test))
         print(f"\n[2] Comparação dos Passos Temporais ({num_steps} passos):")
         max_diff_E = 0.0
@@ -129,4 +136,4 @@ def compare(baseline_dir, test_dir, rtol=1e-4, atol=1e-4):
 if __name__ == "__main__":
     base = sys.argv[1] if len(sys.argv) > 1 else "baseline_seq"
     test = sys.argv[2] if len(sys.argv) > 2 else "pg64010_pg63948"
-    compare(base, test)
+    sys.exit(0 if compare(base, test) else 1)

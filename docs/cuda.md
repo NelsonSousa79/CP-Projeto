@@ -59,7 +59,7 @@ sbatch -A <conta terminada em g> scripts/bench_cuda.sh full
 
 A campanha grava em `benchmarks/cuda_<job>/`: `results.csv`, no formato combinado, e `phases.csv`, com o tempo de contexto, envio, forças, integração e redução.
 
-Para N > 5000, a validação precisa da pasta `refs/`, que está no ramo `f2/mpi`. Sem ela, as linhas ficam com `SEM_REF`.
+Para N > 5000, a validação usa a pasta `refs/`, gerada pelo Nelson na Deucalion. Um N sem referência fica com `SEM_REF`.
 
 ## Testes feitos sem GPU
 
@@ -70,6 +70,7 @@ O emulador corre cada thread CUDA como uma fibra no CPU, com barreiras e memóri
 | Compilar com `nvcc` 11.8 para `sm_80` e `sm_35` | As 4 versões compilam |
 | N = 5000 contra `baseline_seq/`, 4 versões | Aprovado, erro relativo máximo na energia de 5,3 × 10⁻¹³ |
 | N = 7071 contra a referência da Deucalion, versão 4 | Aprovado, 1,7 × 10⁻¹³ |
+| N = 7071, 10000 e 14142 contra as referências da Deucalion, versão 1 | Aprovado, no máximo 1,1 × 10⁻¹³ |
 | N = 100, 1000 e 1999, blocos de 64 a 512 | Aprovado, energia igual à da versão OpenMP |
 | Threads em ordem inversa e aleatória, 4 versões | Resultados iguais byte a byte |
 | Retirar uma barreira de propósito | Detetado: validação falha |
