@@ -148,7 +148,7 @@ sbatch -A f202500010hpcvlabuminhog -p dev-a100-40 --cpus-per-task=1 -t 00:40:00 
 
 ## Falta
 
-1. Perceber porque é que a versão OpenMP é mais lenta com N = 4000 do que com 5000 no A64FX.
+1. Perceber porque é que a versão OpenMP é mais lenta com N = 4000 do que com 5000 no A64FX. Só N = 3000, 3500 e 4000 fogem a N². O GCC põe a cópia privada de `a[]` na pilha de cada thread, num endereço que muda com N. `scripts/diag_omp_arm.sh` testa se é essa a causa.
 2. Roofline.
 3. Escolher a versão do `make run`, depois de medido o `t_total` do MPI com o `MPI_Init`. A omissão do `Makefile` ainda é `BS=256`.
 4. Escrever a secção do relatório e os slides.

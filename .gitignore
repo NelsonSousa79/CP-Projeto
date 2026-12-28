@@ -48,3 +48,4 @@ benchmarks/variants_*/v*/
 benchmarks/flags_*/*/
 benchmarks/cuda_*/*/
 benchmarks/omp_*/*/
+benchmarks/diag_*/*/
