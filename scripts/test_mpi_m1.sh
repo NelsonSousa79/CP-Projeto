@@ -20,13 +20,14 @@ echo "Data: $(date)"
 echo "=========================================="
 
 ml purge
-ml GCC/15.2.0 OpenMPI
+ml GCC/15.2.0 OpenMPI/5.0.10-GCC-15.2.0
 
 ROOT_DIR="${SLURM_SUBMIT_DIR:-$(pwd)}"
 APP_DIR="$ROOT_DIR/pg64010_pg63948"
 
 cd "$APP_DIR"
 
+echo ">>> Compilador: $(mpicxx --version | head -n 1)"
 echo ">>> Compilando src/MD_mpi.cpp..."
 mpicxx -O3 -march=native -fopenmp -msve-vector-bits=512 src/MD_mpi.cpp -lm -o md_mpi
 

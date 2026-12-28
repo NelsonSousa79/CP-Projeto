@@ -383,9 +383,12 @@ void computeAccelerations() {
 
     for (int i = 0; i < 3 * n; i++) af[i] = 0.;
 
-#pragma omp parallel for default(none) shared(r) firstprivate(n, rank, size) \
+    const int n_iter = (rank < n - 1) ? ((n - 2 - rank) / size + 1) : 0;
+
+#pragma omp parallel for default(none) shared(r) firstprivate(n, rank, size, n_iter) \
         reduction(+:af[:3*n], pot_local) schedule(dynamic, 16)
-    for (int i = rank; i < n - 1; i += size) {
+    for (int k = 0; k < n_iter; k++) {
+        const int i = rank + k * size;
         const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
         double axi = 0., ayi = 0., azi = 0.;
 
