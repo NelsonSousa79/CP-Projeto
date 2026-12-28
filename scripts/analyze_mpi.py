@@ -1,30 +1,47 @@
 #!/usr/bin/env python3
-"""Análise e gráficos da Fase 2 (MPI + OpenMP) a partir de benchmarks/fase2_mpi_breakdown.csv."""
+"""Análise e gráficos da Fase 2 (MPI + OpenMP).
+
+Uso: python3 scripts/analyze_mpi.py [breakdown.csv]
+Sem argumento usa a campanha v2 (fase2_mpi_v2_breakdown.csv), se existir, senão a primeira.
+Validação: OK = saída verificada; NV = não verificada (repetições 2 a 5 da primeira campanha).
+"""
 import csv
 import os
 import statistics
+import sys
 from collections import defaultdict
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-CSV_PATH = "benchmarks/fase2_mpi_breakdown.csv"
+CSV_V1 = "benchmarks/fase2_mpi_breakdown.csv"
+CSV_V2 = "benchmarks/fase2_mpi_v2_breakdown.csv"
+CSV_PATH = sys.argv[1] if len(sys.argv) > 1 else (CSV_V2 if os.path.exists(CSV_V2) else CSV_V1)
 OUT_DIR = "relatorio/figuras_f2"
 os.makedirs(OUT_DIR, exist_ok=True)
 
 groups = defaultdict(list)
+n_nv = 0
 with open(CSV_PATH, "r") as f:
     for row in csv.DictReader(f):
-        if row["validacao"] != "OK":
+        if row["validacao"] not in ("OK", "NV"):
             continue
+        n_nv += row["validacao"] == "NV"
         key = (row["versao"], int(row["N"]), int(row["nos"]), int(row["processos"]), int(row["threads"]))
         groups[key].append({
             "loop": float(row["t_ciclo"]),
             "total": float(row["t_total"]),
             "calc": float(row["calc_s"]),
             "comm": float(row["comm_s"]),
+            # Só existem na campanha v2, e merge/integ só na M1
+            "extra": {k: float(row[k]) for k in ("init_s", "merge_s", "integ_s")
+                      if row.get(k) not in (None, "", "NA")},
         })
+print(f"Dados: {CSV_PATH}")
+if n_nv:
+    print(f"AVISO: {n_nv} execuções não foram validadas individualmente (NV)")
+print()
 
 def stats(key):
     vals = groups.get(key, [])
@@ -72,6 +89,32 @@ plt.legend()
 plt.tight_layout()
 plt.savefig(os.path.join(OUT_DIR, "mpi_forte.png"), dpi=300)
 plt.close()
+
+# 1b) Porque é que não escala: calc = A/p + B, ajustado por mínimos quadrados relativos.
+# calc_s e comm_s incluem o cálculo inicial, fora do ciclo: 202 chamadas contra 201 passos.
+print("\n=== O QUE NÃO ESCALA NA M1 (calc = A/p + B; resto = loop - calc - comm) ===")
+for N in Ns:
+    pts = [(nd, stats(("mpi_m1", N, nd, nd, 48))) for nd in nodes_list]
+    pts = [(nd, s) for nd, s in pts if s]
+    if len(pts) < 3:
+        continue
+    w = [1.0 / s["calc_med"] ** 2 for _, s in pts]
+    mx = sum(wi / nd for wi, (nd, _) in zip(w, pts)) / sum(w)
+    my = sum(wi * s["calc_med"] for wi, (_, s) in zip(w, pts)) / sum(w)
+    A = (sum(wi * (1.0 / nd - mx) * (s["calc_med"] - my) for wi, (nd, s) in zip(w, pts))
+         / sum(wi * (1.0 / nd - mx) ** 2 for wi, (nd, _) in zip(w, pts)))
+    B = my - A * mx
+    err = max(abs(A / nd + B - s["calc_med"]) / s["calc_med"] for nd, s in pts)
+    print(f"\nN = {N}: A={A:.3f}s B={B:.3f}s (erro máx. {100 * err:.1f}%)")
+    for nd, s in pts:
+        rest = s["loop_med"] - (s["calc_med"] + s["comm_med"]) * 201 / 202
+        line = f"  nos={nd} | comm={s['comm_med']:.3f}s | resto={rest:.3f}s ({100 * rest / s['loop_med']:.0f}% do ciclo)"
+        runs = groups[("mpi_m1", N, nd, nd, 48)]
+        for k in ("init_s", "merge_s", "integ_s"):
+            vals = [v["extra"][k] for v in runs if k in v["extra"]]
+            if vals:
+                line += f" | {k[:-2]}={statistics.median(vals):.3f}s"
+        print(line)
 
 # 2) Escalabilidade fraca M1
 print("\n=== ESCALABILIDADE FRACA M1 (N ~ sqrt(p)) ===")
