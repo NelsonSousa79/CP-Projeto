@@ -414,9 +414,9 @@ void computeAccelerations() {
         for (int i = 0; i < n - 1; i++) {
             if (i % size != rank) continue;
             const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
-            double axi = 0., ayi = 0., azi = 0.;
+            double axi = 0., ayi = 0., azi = 0., pot_i = 0.;
 
-#pragma omp simd reduction(+:axi, ayi, azi, pot_local)
+#pragma omp simd reduction(+:axi, ayi, azi, pot_i)
             for (int j = i + 1; j < n; j++) {
                 const double dx = xi - r[j][0];
                 const double dy = yi - r[j][1];
@@ -430,11 +430,12 @@ void computeAccelerations() {
                 my_a[3 * j + 1] -= dy * f;
                 my_a[3 * j + 2] -= dz * f;
 
-                pot_local += inv6 * (inv6 - 1.0);
+                pot_i += inv6 * (inv6 - 1.0);
             }
             my_a[3 * i]     += axi;
             my_a[3 * i + 1] += ayi;
             my_a[3 * i + 2] += azi;
+            pot_local += pot_i;
         }
 
         // Redução paralela determinística dos buffers privados das threads em af
