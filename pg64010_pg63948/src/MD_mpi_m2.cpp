@@ -52,12 +52,14 @@ double wallTime();
 
 int main(int argc, char *argv[])
 {
+    // total_s inclui o MPI_Init, tal como o total da versão CUDA inclui a criação do contexto
+    const double tStart = wallTime();
+
     int provided = 0;
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
     MPI_Comm_rank(MPI_COMM_WORLD, &mpi_rank);
     MPI_Comm_size(MPI_COMM_WORLD, &mpi_size);
-
-    const double tStart = wallTime();
+    const double initTime = wallTime() - tStart;
 
     int i;
     int NumTime = 200;
@@ -215,8 +217,8 @@ int main(int argc, char *argv[])
         printf("  AVERAGE PRESSURE  (Pa):                  %15.5f\n", Pavg);
         printf("  NUMBER OF PARTICLES (unitless):          %i\n", N);
         printf("  TIMING N=%i total_s=%.6f loop_s=%.6f\n", N, wallTime() - tStart, loopTime);
-        printf("  MPI_BREAKDOWN ranks=%i threads=%i calc_s=%.6f comm_s=%.6f\n",
-               mpi_size, nthreads, t_calc_total, t_comm_total);
+        printf("  MPI_BREAKDOWN ranks=%i threads=%i calc_s=%.6f comm_s=%.6f init_s=%.6f\n",
+               mpi_size, nthreads, t_calc_total, t_comm_total, initTime);
 
         fclose(tfp);
         fclose(ofp);

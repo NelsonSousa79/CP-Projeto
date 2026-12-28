@@ -26,10 +26,16 @@ ml GCC/15.2.0 OpenMPI/5.0.10-GCC-15.2.0
 
 ROOT_DIR="${SLURM_SUBMIT_DIR:-$(pwd)}"
 APP_DIR="$ROOT_DIR/pg64010_pg63948"
-CSV_FILE="$ROOT_DIR/benchmarks/fase2_mpi.csv"
-BRK_FILE="$ROOT_DIR/benchmarks/fase2_mpi_breakdown.csv"
+CSV_FILE="$ROOT_DIR/benchmarks/fase2_mpi_v2.csv"
+BRK_FILE="$ROOT_DIR/benchmarks/fase2_mpi_v2_breakdown.csv"
 COMMIT=$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")
 REPS=5
+ERRORS=0
+
+# v2: t_total inclui o MPI_Init e todas as repetições são validadas
+mkdir -p "$(dirname "$CSV_FILE")"
+[ -f "$CSV_FILE" ] || echo "versao,maquina,N,nos,processos,threads,rep,t_total,t_ciclo,commit,validacao" > "$CSV_FILE"
+[ -f "$BRK_FILE" ] || echo "versao,maquina,N,nos,processos,threads,rep,t_total,t_ciclo,calc_s,comm_s,init_s,merge_s,integ_s,commit,validacao" > "$BRK_FILE"
 
 cd "$APP_DIR"
 mpicxx -O3 -march=native -fopenmp -msve-vector-bits=512 src/MD_mpi.cpp -lm -o md_mpi
@@ -54,32 +60,36 @@ run_case() {
 
     echo ">>> [$versao] N=$N | nos=$nodes | procs=$nodes | threads=48 ($REPS reps)"
     for rep in $(seq 1 "$REPS"); do
-        local out
+        local out val=""
+        rm -f cp_output.txt cp_average.txt cp_traj.xyz
         out=$(srun --nodes="$nodes" --ntasks="$nodes" --ntasks-per-node=1 --cpus-per-task=48 \
-              ./md_mpi "$N" < inputdata.txt)
-        local tline bline t_total t_ciclo calc_s comm_s val
+              ./md_mpi "$N" < inputdata.txt) || val="FALHA"
+        local tline bline t_total t_ciclo calc_s comm_s init_s merge_s integ_s
         tline=$(echo "$out" | grep "^[[:space:]]*TIMING " | tail -n 1 || true)
         bline=$(echo "$out" | grep "^[[:space:]]*MPI_BREAKDOWN " | tail -n 1 || true)
         t_total=$(echo "$tline" | sed -n 's/.*total_s=\([^ ]*\).*/\1/p')
         t_ciclo=$(echo "$tline" | sed -n 's/.*loop_s=\([^ ]*\).*/\1/p')
         calc_s=$(echo "$bline" | sed -n 's/.*calc_s=\([^ ]*\).*/\1/p')
         comm_s=$(echo "$bline" | sed -n 's/.*comm_s=\([^ ]*\).*/\1/p')
+        init_s=$(echo "$bline" | sed -n 's/.*init_s=\([^ ]*\).*/\1/p')
+        merge_s=$(echo "$bline" | sed -n 's/.*merge_s=\([^ ]*\).*/\1/p')
+        integ_s=$(echo "$bline" | sed -n 's/.*integ_s=\([^ ]*\).*/\1/p')
 
-        if [ "$rep" = "1" ] && [ -d "$ref" ]; then
-            if python3 "$ROOT_DIR/scripts/validate.py" "$ref" "$APP_DIR" > /dev/null 2>&1; then
+        # Cada repetição é validada com a sua própria saída
+        if [ -z "$val" ]; then
+            if [ ! -d "$ref" ]; then
+                val="NOREF"
+            elif python3 "$ROOT_DIR/scripts/validate.py" "$ref" "$APP_DIR" > /dev/null 2>&1; then
                 val="OK"
             else
                 val="FALHA"
             fi
-        elif [ -d "$ref" ]; then
-            val="OK"
-        else
-            val="NOREF"
         fi
+        [ "$val" = "OK" ] || ERRORS=$((ERRORS + 1))
 
         echo "    rep $rep/$REPS: total=${t_total:-NA}s loop=${t_ciclo:-NA}s calc=${calc_s:-NA}s comm=${comm_s:-NA}s val=$val"
         echo "${versao},deucalion_arm,${N},${nodes},${nodes},48,${rep},${t_total:-NA},${t_ciclo:-NA},${COMMIT},${val}" >> "$CSV_FILE"
-        echo "${versao},deucalion_arm,${N},${nodes},${nodes},48,${rep},${t_total:-NA},${t_ciclo:-NA},${calc_s:-NA},${comm_s:-NA},${COMMIT},${val}" >> "$BRK_FILE"
+        echo "${versao},deucalion_arm,${N},${nodes},${nodes},48,${rep},${t_total:-NA},${t_ciclo:-NA},${calc_s:-NA},${comm_s:-NA},${init_s:-NA},${merge_s:-NA},${integ_s:-NA},${COMMIT},${val}" >> "$BRK_FILE"
     done
 }
 
@@ -98,4 +108,6 @@ echo "=========================================="
 echo "Benchmark 8 nós concluído!"
 echo "CSV: $CSV_FILE"
 echo "Breakdown: $BRK_FILE"
+echo "Execuções sem validação OK: $ERRORS"
 echo "=========================================="
+[ "$ERRORS" -eq 0 ]

@@ -46,6 +46,8 @@ int mpi_rank = 0;
 int mpi_size = 1;
 double t_calc_total = 0.0;
 double t_comm_total = 0.0;
+double t_merge_total = 0.0;  // parte de t_calc_total: soma dos buffers das threads
+double t_integ_total = 0.0;  // integração (repetida em todos os ranks) e energia cinética
 
 char atype[10];
 
@@ -60,12 +62,14 @@ double wallTime();
 
 int main(int argc, char *argv[])
 {
+    // total_s inclui o MPI_Init, tal como o total da versão CUDA inclui a criação do contexto
+    const double tStart = wallTime();
+
     int provided = 0;
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
     MPI_Comm_rank(MPI_COMM_WORLD, &mpi_rank);
     MPI_Comm_size(MPI_COMM_WORLD, &mpi_size);
-
-    const double tStart = wallTime();
+    const double initTime = wallTime() - tStart;
 
     int i;
     int NumTime = 200;
@@ -231,6 +235,8 @@ int main(int argc, char *argv[])
     // Reset breakdown timers after broadcast/init
     t_calc_total = 0.0;
     t_comm_total = 0.0;
+    t_merge_total = 0.0;
+    t_integ_total = 0.0;
 
     // Initial acceleration calculation
     computeAccelerations();
@@ -265,8 +271,10 @@ int main(int argc, char *argv[])
 
         if (mpi_rank == 0) {
             Press *= PressFac;
+            const double tKin = wallTime();
             mvs = MeanSquaredVelocity();
             KE = Kinetic();
+            t_integ_total += wallTime() - tKin;
             PE = Epot;
 
             Temp = m * mvs / (3 * kB) * TempFac;
@@ -314,8 +322,8 @@ int main(int argc, char *argv[])
         fclose(afp);
 
         printf("\n  TIMING N=%i total_s=%.6f loop_s=%.6f\n", N, wallTime() - tStart, loopTime);
-        printf("  MPI_BREAKDOWN ranks=%i threads=%i calc_s=%.6f comm_s=%.6f\n",
-               mpi_size, nthreads, t_calc_total, t_comm_total);
+        printf("  MPI_BREAKDOWN ranks=%i threads=%i calc_s=%.6f comm_s=%.6f init_s=%.6f merge_s=%.6f integ_s=%.6f\n",
+               mpi_size, nthreads, t_calc_total, t_comm_total, initTime, t_merge_total, t_integ_total);
     }
 
     MPI_Finalize();
@@ -398,8 +406,9 @@ void computeAccelerations() {
     }
 
     const double t0 = wallTime();
+    double tMerge = t0;
 
-#pragma omp parallel default(none) shared(r, thread_bufs, af) firstprivate(n, rank, size, max_threads) \
+#pragma omp parallel default(none) shared(r, thread_bufs, af, tMerge) firstprivate(n, rank, size, max_threads) \
         reduction(+:pot_local)
     {
         int tid = 0;
@@ -440,6 +449,10 @@ void computeAccelerations() {
             pot_local += pot_i;
         }
 
+        // Todas as threads já acabaram os pares (barreira implícita do omp for)
+#pragma omp master
+        tMerge = wallTime();
+
         // Redução paralela determinística dos buffers privados das threads em af
 #pragma omp for schedule(static)
         for (int idx = 0; idx < 3 * n; idx++) {
@@ -453,6 +466,7 @@ void computeAccelerations() {
 
     const double t1 = wallTime();
     t_calc_total += (t1 - t0);
+    t_merge_total += (t1 - tMerge);
 
     // Soma as acelerações parciais (3*N doubles) e a energia potencial entre todos os ranks
     MPI_Allreduce(af, &a[0][0], 3 * n, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
@@ -467,6 +481,7 @@ void computeAccelerations() {
 double VelocityVerlet(double dt, int iter, FILE *fp) {
     double psum = 0.;
 
+    const double t0 = wallTime();
 #pragma omp parallel for default(none) shared(r, v, a, N) firstprivate(dt) schedule(static)
     for (int i = 0; i < N; i++) {
         for (int j = 0; j < 3; j++) {
@@ -475,8 +490,11 @@ double VelocityVerlet(double dt, int iter, FILE *fp) {
         }
     }
 
+    const double t1 = wallTime();
+
     computeAccelerations();
 
+    const double t2 = wallTime();
 #pragma omp parallel for default(none) shared(v, a, r, N, L, m) firstprivate(dt) \
         reduction(+:psum) schedule(static)
     for (int i = 0; i < N; i++) {
@@ -492,6 +510,8 @@ double VelocityVerlet(double dt, int iter, FILE *fp) {
             }
         }
     }
+
+    t_integ_total += (t1 - t0) + (wallTime() - t2);
 
     return psum / (6 * L * L);
 }
