@@ -203,6 +203,8 @@ int main(int argc, char *argv[])
                 }
 
                 // Rank 0 initializes lattice positions and random Gaussian velocities
+                // Reset rand() seed to default (1) in case MPI_Init_thread touched it
+                srand(1);
                 initialize();
             }
         }
