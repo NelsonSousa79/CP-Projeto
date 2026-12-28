@@ -1,0 +1,8 @@
+versao,maquina,N,nos,processos,threads,rep,t_total,t_ciclo,commit,validacao
+cuda_v1_b256,gnx511,5000,1,1,1,1,0.807084,0.334895,620b9ec,OK
+cuda_v2_b256,gnx511,5000,1,1,1,1,0.583691,0.219894,620b9ec,OK
+cuda_v3_b256,gnx511,5000,1,1,1,1,0.553354,0.214755,620b9ec,OK
+cuda_v4_b256,gnx511,5000,1,1,1,1,0.555336,0.200000,620b9ec,OK
+cuda_v4_b64,gnx511,5000,1,1,1,1,0.516908,0.179133,620b9ec,OK
+cuda_v4_b128,gnx511,5000,1,1,1,1,0.508320,0.175607,620b9ec,OK
+cuda_v4_b512,gnx511,5000,1,1,1,1,0.636529,0.299771,620b9ec,OK

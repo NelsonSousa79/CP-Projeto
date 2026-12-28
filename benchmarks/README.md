@@ -20,3 +20,5 @@ seguintes commits atuais:
 | `v1_vs_v4/` | — | V1 vs V4, 1..48 threads, 5 repetições |
 | `flags_2251910/` | 2251910 | flags/vetorização (simd, SVE 512, a64fx, ...) |
 | `final_v1_v4_sve/` | — | V1 vs V4 com simd + SVE 512, 1..48 threads, 5 repetições |
+| `cuda_2385346/` | 2385346 | CUDA, teste curto: V1–V4 e 4 tamanhos de bloco, N = 5000, 1 repetição |
+| `cuda_2385372/` | 2385372 | CUDA, campanha completa: 6 valores de N, 5 repetições (ver `docs/cuda.md`) |
