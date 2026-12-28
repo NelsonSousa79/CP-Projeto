@@ -1,6 +1,6 @@
 # Versão CUDA (Diogo)
 
-Código em `pg64010_pg63948/src/MD_cuda.cu`. Medida numa A100 da Deucalion a 28 de dezembro de 2026: 270 execuções, todas validadas.
+Código em `pg64010_pg63948/src/MD_cuda.cu`. Medida numa A100 da Deucalion a 28 de dezembro de 2026: 540 execuções, todas validadas.
 
 ## Desenho
 
@@ -72,7 +72,23 @@ V4 com blocos de 128 contra a M1 do Nelson (`benchmarks/fase2_mpi.csv`, ramo `f2
 | 40000 | 2,072 s | 38,209 s | 5,266 s | 18,4× |
 
 - **No tempo total com N = 5000** a vantagem sobre 1 nó baixa para 1,5× (0,487 s contra 0,735 s), porque a GPU gasta cerca de 0,3 s fora do ciclo, quase tudo a criar o contexto. O total do ARM não inclui o `MPI_Init`.
-- **A GPU deve começar a compensar perto de N = 4000.** É uma extrapolação: falta medir abaixo de 5000.
+
+### A partir de que N compensa a GPU
+
+Tempo total (V4 com blocos de 128, job 2385487) contra a versão OpenMP da fase 1 num nó ARM com 48 threads (job 2385488). Medianas de 5 repetições, todas validadas:
+
+| N | 1 GPU | 1 nó ARM | Mais rápida |
+|--:|--:|--:|:--|
+| 2000 | 0,388 s | 0,207 s | ARM, 1,9× |
+| 2500 | 0,381 s | 0,268 s | ARM, 1,4× |
+| 3000 | 0,403 s | 0,421 s | GPU, 1,04× |
+| 3500 | 0,413 s | 0,595 s | GPU, 1,4× |
+| 4000 | 0,429 s | 0,741 s | GPU, 1,7× |
+| 5000 | 0,468 s | 0,724 s | GPU, 1,5× |
+
+- **No tempo total, a GPU compensa a partir de cerca de 3000 átomos.** Com 3000 ganhou em todas as repetições, e com 2500 perdeu em todas.
+- **Só no ciclo, a GPU é mais rápida em todos os tamanhos medidos** (2,4× com N = 2000). Com N pequeno perde no total por causa dos cerca de 0,3 s fora do ciclo.
+- **Anomalia no ARM, por explicar.** N = 4000 demora mais do que N = 5000, com pouca variação entre repetições. Não é desequilíbrio entre threads, que varia pouco e de forma regular com N. Se N = 4000 seguisse a proporção N² a partir de 5000, demoraria cerca de 0,46 s, e a GPU só compensaria perto dos 3800. O valor de 3000 é, portanto, o da nossa versão OpenMP tal como está.
 
 ## Pormenores para a defesa
 
@@ -132,7 +148,7 @@ sbatch -A f202500010hpcvlabuminhog -p dev-a100-40 --cpus-per-task=1 -t 00:40:00 
 
 ## Falta
 
-1. Correr as medições com N pequeno (secção seguinte), para confirmar a partir de quando a GPU compensa.
+1. Perceber porque é que a versão OpenMP é mais lenta com N = 4000 do que com 5000 no A64FX.
 2. Roofline.
 3. Escolher a versão do `make run`, depois de medido o `t_total` do MPI com o `MPI_Init`. A omissão do `Makefile` ainda é `BS=256`.
 4. Escrever a secção do relatório e os slides.

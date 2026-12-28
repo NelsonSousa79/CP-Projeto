@@ -22,3 +22,5 @@ seguintes commits atuais:
 | `final_v1_v4_sve/` | — | V1 vs V4 com simd + SVE 512, 1..48 threads, 5 repetições |
 | `cuda_2385346/` | 2385346 | CUDA, teste curto: V1–V4 e 4 tamanhos de bloco, N = 5000, 1 repetição |
 | `cuda_2385372/` | 2385372 | CUDA, campanha completa: 6 valores de N, 5 repetições (ver `docs/cuda.md`) |
+| `cuda_2385487/` | 2385487 | CUDA com N de 2000 a 5000, 5 repetições |
+| `omp_2385488/` | 2385488 | OpenMP da fase 1, 48 threads, N de 2000 a 5000, 5 repetições |
