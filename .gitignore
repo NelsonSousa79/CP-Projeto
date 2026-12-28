@@ -23,6 +23,7 @@ average.dat
 # Permitir a pasta de referência da baseline
 !baseline_seq/
 !baseline_seq/*
+!refs/*/*
 
 # Profiling
 perf.data*
@@ -46,3 +47,4 @@ run_*.err
 benchmarks/variants_*/v*/
 benchmarks/flags_*/*/
 benchmarks/cuda_*/*/
+benchmarks/omp_*/*/

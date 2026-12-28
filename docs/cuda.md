@@ -132,7 +132,25 @@ sbatch -A f202500010hpcvlabuminhog -p dev-a100-40 --cpus-per-task=1 -t 00:40:00 
 
 ## Falta
 
-1. Medir N entre 2000 e 4000, na GPU e num nó ARM, para confirmar a partir de quando a GPU compensa. Precisa de referências para esses N.
+1. Correr as medições com N pequeno (secção seguinte), para confirmar a partir de quando a GPU compensa.
 2. Roofline.
 3. Escolher a versão do `make run`, depois de medido o `t_total` do MPI com o `MPI_Init`. A omissão do `Makefile` ainda é `BS=256`.
 4. Escrever a secção do relatório e os slides.
+
+## Medições com N pequeno
+
+As referências `refs/N_2000` a `refs/N_4000` vêm do código sequencial original (commit `747b3e5`), só com N alterado. A versão OpenMP da fase 1 coincide com todas (diferença relativa máxima na energia de 6,3 × 10⁻¹³).
+
+Na raiz do repositório, na Deucalion. Na GPU, cerca de 5 minutos:
+
+```bash
+N_LIST="2000 2500 3000 3500 4000 5000" sbatch -A f202500010hpcvlabuminhog -p dev-a100-40 --cpus-per-task=1 -t 00:10:00 scripts/bench_cuda.sh full
+```
+
+Num nó ARM, com a versão OpenMP da fase 1, cerca de 1 minuto:
+
+```bash
+sbatch scripts/bench_omp_arm.sh
+```
+
+Compara-se o `t_total` das duas. Nenhuma usa MPI, por isso a comparação não depende do `MPI_Init`.
