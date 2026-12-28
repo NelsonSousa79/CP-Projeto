@@ -369,8 +369,9 @@ double Kinetic() {
     return kin;
 }
 
-// M1: Ciclo triangular i<j distribuído ciclicamente entre processos MPI (i = rank, rank+size, ...)
-// com OpenMP + SIMD dentro de cada processo e MPI_Allreduce no final.
+// M1: Ciclo triangular i<j distribuído ciclicamente entre processos MPI (i % size == rank)
+// com buffers privados por thread (sem depender de array-reduction do compilador)
+// e MPI_Allreduce no final.
 void computeAccelerations() {
     const int n = N;
     const int rank = mpi_rank;
@@ -379,38 +380,72 @@ void computeAccelerations() {
     double pot_global = 0.;
     double *af = &F[0][0];
 
+    static double *thread_bufs = NULL;
+    static int alloc_threads = 0;
+    static int alloc_n = 0;
+
+    int max_threads = 1;
+#ifdef _OPENMP
+    max_threads = omp_get_max_threads();
+#endif
+    if (thread_bufs == NULL || alloc_threads != max_threads || alloc_n < n) {
+        free(thread_bufs);
+        thread_bufs = (double *)malloc((size_t)max_threads * 3 * n * sizeof(double));
+        alloc_threads = max_threads;
+        alloc_n = n;
+    }
+
     const double t0 = wallTime();
 
-    for (int i = 0; i < 3 * n; i++) af[i] = 0.;
+#pragma omp parallel default(none) shared(r, thread_bufs, af) firstprivate(n, rank, size, max_threads) \
+        reduction(+:pot_local)
+    {
+        int tid = 0;
+#ifdef _OPENMP
+        tid = omp_get_thread_num();
+        const int nt = omp_get_num_threads();
+#else
+        const int nt = 1;
+#endif
+        double *my_a = thread_bufs + (size_t)tid * 3 * n;
+        memset(my_a, 0, (size_t)3 * n * sizeof(double));
 
-    const int n_iter = (rank < n - 1) ? ((n - 2 - rank) / size + 1) : 0;
-
-#pragma omp parallel for default(none) shared(r) firstprivate(n, rank, size, n_iter) \
-        reduction(+:af[:3*n], pot_local) schedule(dynamic, 16)
-    for (int k = 0; k < n_iter; k++) {
-        const int i = rank + k * size;
-        const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
-        double axi = 0., ayi = 0., azi = 0.;
+#pragma omp for schedule(dynamic, 16)
+        for (int i = 0; i < n - 1; i++) {
+            if (i % size != rank) continue;
+            const double xi = r[i][0], yi = r[i][1], zi = r[i][2];
+            double axi = 0., ayi = 0., azi = 0.;
 
 #pragma omp simd reduction(+:axi, ayi, azi, pot_local)
-        for (int j = i + 1; j < n; j++) {
-            const double dx = xi - r[j][0];
-            const double dy = yi - r[j][1];
-            const double dz = zi - r[j][2];
-            const double inv2 = 1.0 / (dx * dx + dy * dy + dz * dz);
-            const double inv6 = inv2 * inv2 * inv2;
-            const double f = 24.0 * inv6 * inv2 * (2.0 * inv6 - 1.0);
+            for (int j = i + 1; j < n; j++) {
+                const double dx = xi - r[j][0];
+                const double dy = yi - r[j][1];
+                const double dz = zi - r[j][2];
+                const double inv2 = 1.0 / (dx * dx + dy * dy + dz * dz);
+                const double inv6 = inv2 * inv2 * inv2;
+                const double f = 24.0 * inv6 * inv2 * (2.0 * inv6 - 1.0);
 
-            axi += dx * f;  ayi += dy * f;  azi += dz * f;
-            af[3 * j]     -= dx * f;
-            af[3 * j + 1] -= dy * f;
-            af[3 * j + 2] -= dz * f;
+                axi += dx * f;  ayi += dy * f;  azi += dz * f;
+                my_a[3 * j]     -= dx * f;
+                my_a[3 * j + 1] -= dy * f;
+                my_a[3 * j + 2] -= dz * f;
 
-            pot_local += inv6 * (inv6 - 1.0);
+                pot_local += inv6 * (inv6 - 1.0);
+            }
+            my_a[3 * i]     += axi;
+            my_a[3 * i + 1] += ayi;
+            my_a[3 * i + 2] += azi;
         }
-        af[3 * i]     += axi;
-        af[3 * i + 1] += ayi;
-        af[3 * i + 2] += azi;
+
+        // Redução paralela determinística dos buffers privados das threads em af
+#pragma omp for schedule(static)
+        for (int idx = 0; idx < 3 * n; idx++) {
+            double s = 0.0;
+            for (int t = 0; t < nt; t++) {
+                s += thread_bufs[(size_t)t * 3 * n + idx];
+            }
+            af[idx] = s;
+        }
     }
 
     const double t1 = wallTime();
