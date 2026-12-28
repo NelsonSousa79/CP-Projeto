@@ -1,6 +1,6 @@
 # Versão CUDA (Diogo)
 
-Código em `pg64010_pg63948/src/MD_cuda.cu`. Estado a 26 de dezembro de 2026: escrita e validada em emulador, **ainda não medida numa GPU**.
+Código em `pg64010_pg63948/src/MD_cuda.cu`. Medida numa A100 da Deucalion a 28 de dezembro de 2026: 270 execuções, todas validadas.
 
 ## Desenho
 
@@ -23,10 +23,56 @@ Cada uma acrescenta uma só alteração, para medir o efeito de cada otimizaçã
 | 3 | Blocos de átomos em memória partilhada | Se compensa ler de lá em vez da memória global |
 | 4 (G2) | Redução própria, com as três somas num só kernel | Se três reduções e três cópias por passo pesam |
 
-**O que esperar, a confirmar com medições:**
-- **Versão 2:** pode mudar pouco. No ciclo de pares, todas as threads leem o mesmo `j` ao mesmo tempo, por isso o acesso já é bom em AoS.
-- **Versão 3:** pode ganhar pouco na A100, que já guarda as leituras da memória global na cache L1.
-- **Versão 4:** deve notar-se mais com N pequeno, onde os custos fixos por passo pesam mais.
+## Resultados
+
+Medianas de 5 repetições numa A100 (job 2385372), só o ciclo. Tudo sai de `python3 scripts/analyze_cuda.py`.
+
+| N | V1 | V2 | V3 | V4 | V4, bloco 64 | V4, bloco 128 | V4, bloco 512 |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 5000 | 0,276 | 0,220 | 0,215 | 0,200 | 0,179 | **0,176** | 0,300 |
+| 7071 | 0,373 | 0,360 | 0,291 | 0,276 | 0,247 | **0,241** | 0,417 |
+| 10000 | 0,520 | 0,409 | 0,399 | 0,383 | 0,342 | **0,335** | 0,584 |
+| 14142 | 0,712 | 0,623 | 0,550 | **0,536** | 0,572 | 0,567 | 0,820 |
+| 20000 | 1,024 | 0,791 | 0,765 | **0,750** | 0,804 | 0,796 | 1,153 |
+| 40000 | 2,542 | 2,449 | 2,479 | 2,464 | 2,083 | **2,072** | 2,293 |
+
+Tempos em segundos. V1 a V4 com blocos de 256 threads.
+
+### Efeito de cada otimização
+
+- **SoA (V2):** de 4% a 30% mais rápida do que a V1. Esperávamos pouca diferença, e a causa ainda não foi medida.
+- **Memória partilhada (V3):** 2 a 3% com N = 5000, 10000 e 20000. Só rende mais com 7071 e 14142, onde a V2 perde desempenho. Com 40000 é 1% mais lenta. É coerente com a cache L1 da A100 já servir bem as leituras da memória global.
+- **Redução própria (V4):** a redução baixa de 0,020 s para 0,0035 s. Como é um custo fixo por passo, nota-se com N = 5000 (7% do ciclo) e quase nada com 40000.
+- **As forças ocupam mais de 85% do ciclo** em todos os casos medidos.
+
+### Ocupação da GPU
+
+A A100 tem 108 multiprocessadores. O tempo por átomo depende sobretudo de quantas threads recebe o mais carregado, e não do tamanho do bloco em si:
+
+| Threads no multiprocessador mais carregado | Tempo de ciclo por átomo |
+|--:|--:|
+| 64 a 128 | 34 a 36 µs |
+| 192 a 256 | 38 a 41 µs |
+| 384 | 52 µs |
+| 512 | 57 a 62 µs |
+
+- **Enquanto há multiprocessadores com folga, o tempo cresce com N e não com N².** Os átomos novos correm em paralelo com os outros, e cada thread só tem mais trabalho porque percorre mais `j`.
+- **Explica os saltos.** Com blocos de 128, 10000 átomos dão 79 blocos (um por multiprocessador), mas 14142 dão 111, mais do que 108. Alguns multiprocessadores ficam com dois, e o tempo por átomo sobe de 33,5 para 40,1 µs. Com blocos de 256, o mesmo acontece entre 20000 e 40000.
+- **Bloco escolhido: 128.** Ganha em 4 dos 6 tamanhos. Com 14142 e 20000, o de 256 é cerca de 6% melhor.
+
+### GPU contra os nós ARM
+
+V4 com blocos de 128 contra a M1 do Nelson (`benchmarks/fase2_mpi.csv`, ramo `f2/mpi`), só o ciclo:
+
+| N | 1 GPU | 1 nó ARM | 8 nós ARM | GPU contra 1 nó |
+|--:|--:|--:|--:|--:|
+| 5000 | 0,176 s | 0,720 s | 0,200 s | 4,1× |
+| 10000 | 0,335 s | 2,588 s | 0,469 s | 7,7× |
+| 20000 | 0,796 s | 9,813 s | 1,504 s | 12,3× |
+| 40000 | 2,072 s | 38,209 s | 5,266 s | 18,4× |
+
+- **No tempo total com N = 5000** a vantagem sobre 1 nó baixa para 1,5× (0,487 s contra 0,735 s), porque a GPU gasta cerca de 0,3 s fora do ciclo, quase tudo a criar o contexto. O total do ARM não inclui o `MPI_Init`.
+- **A GPU deve começar a compensar perto de N = 4000.** É uma extrapolação: falta medir abaixo de 5000.
 
 ## Pormenores para a defesa
 
@@ -76,9 +122,17 @@ O emulador corre cada thread CUDA como uma fibra no CPU, com barreiras e memóri
 | Retirar uma barreira de propósito | Detetado: validação falha |
 | Deixar sair as threads sem átomo de propósito | Detetado: barreiras não coincidem |
 
+## Limite da conta GPU
+
+Cada GPU conta sempre como 32 CPUs, mesmo pedindo menos. O limite de 1920 minutos de CPU por utilizador equivale a 60 minutos de GPU, e um job só arranca se o tempo pedido couber no que resta. Comando usado:
+
+```bash
+sbatch -A f202500010hpcvlabuminhog -p dev-a100-40 --cpus-per-task=1 -t 00:40:00 scripts/bench_cuda.sh full
+```
+
 ## Falta
 
-1. Conta GPU na Deucalion.
-2. Correr `quick`, depois `full`.
-3. Com os resultados: roofline, ocupação da GPU e o N a partir do qual ganha ao nó ARM.
+1. Medir N entre 2000 e 4000, na GPU e num nó ARM, para confirmar a partir de quando a GPU compensa. Precisa de referências para esses N.
+2. Roofline.
+3. Escolher a versão do `make run`, depois de medido o `t_total` do MPI com o `MPI_Init`. A omissão do `Makefile` ainda é `BS=256`.
 4. Escrever a secção do relatório e os slides.
