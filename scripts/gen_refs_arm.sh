@@ -47,8 +47,8 @@ for N in "${N_LIST[@]}"; do
     RUN_OUT=$(./md "$N" < inputdata.txt)
     echo "$RUN_OUT" | tail -n 20
 
-    # Extrair linha TIMING N=... total_s=... loop_s=...
-    TIMING_LINE=$(echo "$RUN_OUT" | grep "^TIMING " | tail -n 1 || true)
+    # Extrair linha TIMING N=... total_s=... loop_s=... (pode ter espaços à esquerda)
+    TIMING_LINE=$(echo "$RUN_OUT" | grep "^[[:space:]]*TIMING " | tail -n 1 || true)
     T_TOTAL=$(echo "$TIMING_LINE" | sed -n 's/.*total_s=\([^ ]*\).*/\1/p')
     T_CICLO=$(echo "$TIMING_LINE" | sed -n 's/.*loop_s=\([^ ]*\).*/\1/p')
 
