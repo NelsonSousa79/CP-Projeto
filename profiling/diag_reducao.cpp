@@ -4,6 +4,8 @@
 // num endereço que depende de N. Aqui o mesmo ciclo de pares corre de duas formas:
 //   pilha  igual a computeAccelerations() de src/MD.cpp, com a cópia na pilha
 //   heap   cópia num buffer próprio, com o desvio D em relação a r[] escolhido por nós
+// Com um segundo argumento ("fino") corre só o heap, com D de 0 a 4096 em passos de 128: o A64FX
+// compara apenas os bits 11 a 0 dos endereços, por isso o efeito repete-se de 4 em 4 KiB.
 // Saída: CSV com D, o tempo total e o tempo só dos pares (o resto é a soma das cópias).
 #include <math.h>
 #include <omp.h>
@@ -118,6 +120,7 @@ static void run(const char *mode, int n, int rep, char *base, size_t stride) {
 int main(int argc, char *argv[]) {
     if (omp_get_max_threads() < 2) { fprintf(stderr, "são precisas 2 ou mais threads\n"); return 1; }
     const int reps = argc > 1 ? atoi(argv[1]) : 3;
+    const bool fine = argc > 2;
     const size_t stride = 4u << 20;   // 4 MiB por thread
     char *mem = (char *)aligned_alloc(65536, (omp_get_max_threads() + 1) * stride);
     if (!mem) { fprintf(stderr, "sem memória\n"); return 1; }
@@ -125,6 +128,11 @@ int main(int argc, char *argv[]) {
 
     printf("modo,N,rep,desvio_64K,desvio_256,t_total,t_pares,energia\n");
     for (int rep = 1; rep <= reps; rep++) {
+        if (fine) {
+            for (int n = 4000; n <= 5000; n += 1000)
+                for (int d = 0; d <= 4096; d += 128) run("heap", n, rep, base + d, stride);
+            continue;
+        }
         // 1. Pilha, com N em passos de 250: o problema repete-se de 64 em 64 KiB ou só aparece uma vez?
         for (int n = 2000; n <= 8000; n += 250) run("pilha", n, rep, NULL, 0);
         // 2. Heap, com N fixo: o tempo muda só por mudar D?
