@@ -88,7 +88,22 @@ Tempo total (V4 com blocos de 128, job 2385487) contra a versão OpenMP da fase 
 
 - **No tempo total, a GPU compensa a partir de cerca de 3000 átomos.** Com 3000 ganhou em todas as repetições, e com 2500 perdeu em todas.
 - **Só no ciclo, a GPU é mais rápida em todos os tamanhos medidos** (2,4× com N = 2000). Com N pequeno perde no total por causa dos cerca de 0,3 s fora do ciclo.
-- **Anomalia no ARM, por explicar.** N = 4000 demora mais do que N = 5000, com pouca variação entre repetições. Não é desequilíbrio entre threads, que varia pouco e de forma regular com N. Se N = 4000 seguisse a proporção N² a partir de 5000, demoraria cerca de 0,46 s, e a GPU só compensaria perto dos 3800. O valor de 3000 é, portanto, o da nossa versão OpenMP tal como está.
+- **Anomalia no ARM.** N = 4000 demora mais do que N = 5000 (ver a secção seguinte). Se N = 4000 seguisse a proporção N² a partir de 5000, demoraria cerca de 0,46 s, e a GPU só compensaria perto dos 3800. O valor de 3000 é, portanto, o da nossa versão OpenMP tal como está.
+
+### Porque é que N = 4000 é mais lento do que N = 5000 no ARM
+
+Teste `scripts/diag_omp_arm.sh` (job 2386384, 71 configurações, 3 repetições). Com a cópia privada de `a[]` na pilha, como em `MD.cpp`, o que decide o tempo por par é a distância D entre essa cópia e `r[]`, módulo 4 KiB:
+
+| Distância de D ao múltiplo de 4 KiB mais próximo | Tamanhos N | Tempo por par |
+|:--|:--|--:|
+| até 304 bytes | 3500, 4000, 4500, 7250, 7750 | 0,31 a 0,35 ns |
+| 448 bytes ou mais | os outros 20, entre 2000 e 8000 | 0,23 a 0,28 ns |
+
+- **A causa é a posição em memória, não o tamanho.** N = 3750 e 4250 são normais, e N = 4000, entre os dois, é cerca de 43% mais lento. O excesso está no ciclo de pares, não na soma das cópias.
+- **Mecanismo provável.** O A64FX faz esperar uma leitura que pareça depender de uma escrita ainda em curso (*store fetch interlock*). Na primeira verificação compara só os bits 11 a 0 do endereço, e nas instruções `ld3d`/`st3d` compara linhas de cache inteiras de 256 bytes. Com D perto de um múltiplo de 4 KiB, a leitura de `r[j]` espera pela escrita da cópia de `a[]` da iteração anterior, e as divisões deixam de se sobrepor. Fonte: guia de programação do A64FX, da Fujitsu, secção *SFI*. Não medimos os contadores do processador.
+- **Muda com N** porque a cópia fica na pilha, num endereço que desce 24 bytes por átomo. O programa real tem outro D, e por isso os tamanhos lentos (3000, 3500 e 4000) não são exatamente os do teste.
+- **O varrimento no heap não chega como prova.** Usou desvios múltiplos de 4096 ou até 224 bytes, todos na zona lenta, e deu sempre lento, também com N = 5000. `scripts/diag_pos_arm.sh` cobre os 4 KiB e desloca `r[]` no programa real.
+- **Correção possível:** pôr a cópia de cada thread num buffer próprio, a 2 KiB de `r[]` módulo 4 KiB.
 
 ## Pormenores para a defesa
 
@@ -148,7 +163,7 @@ sbatch -A f202500010hpcvlabuminhog -p dev-a100-40 --cpus-per-task=1 -t 00:40:00 
 
 ## Falta
 
-1. Perceber porque é que a versão OpenMP é mais lenta com N = 4000 do que com 5000 no A64FX. Só N = 3000, 3500 e 4000 fogem a N². O GCC põe a cópia privada de `a[]` na pilha de cada thread, num endereço que muda com N. `scripts/diag_omp_arm.sh` testa se é essa a causa.
+1. Correr `scripts/diag_pos_arm.sh` em ARM, para confirmar no programa real a causa da anomalia com N = 4000.
 2. Roofline.
 3. Escolher a versão do `make run`, depois de medido o `t_total` do MPI com o `MPI_Init`. A omissão do `Makefile` ainda é `BS=256`.
 4. Escrever a secção do relatório e os slides.

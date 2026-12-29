@@ -24,3 +24,4 @@ seguintes commits atuais:
 | `cuda_2385372/` | 2385372 | CUDA, campanha completa: 6 valores de N, 5 repetições (ver `docs/cuda.md`) |
 | `cuda_2385487/` | 2385487 | CUDA com N de 2000 a 5000, 5 repetições |
 | `omp_2385488/` | 2385488 | OpenMP da fase 1, 48 threads, N de 2000 a 5000, 5 repetições |
+| `diag_2386384/` | 2386384 | Diagnóstico da anomalia do OpenMP com N = 4000 (ver `docs/cuda.md`) |
