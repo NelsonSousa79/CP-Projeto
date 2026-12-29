@@ -88,7 +88,7 @@ Tempo total (V4 com blocos de 128, job 2385487) contra a versão OpenMP da fase 
 
 - **No tempo total, a GPU compensa a partir de cerca de 3000 átomos.** Com 3000 ganhou em todas as repetições, e com 2500 perdeu em todas.
 - **Só no ciclo, a GPU é mais rápida em todos os tamanhos medidos** (2,4× com N = 2000). Com N pequeno perde no total por causa dos cerca de 0,3 s fora do ciclo.
-- **Anomalia no ARM.** N = 4000 demora mais do que N = 5000 (ver a secção seguinte). Se N = 4000 seguisse a proporção N² a partir de 5000, demoraria cerca de 0,46 s, e a GPU só compensaria perto dos 3800. O valor de 3000 é, portanto, o da nossa versão OpenMP tal como está.
+- **O valor de 3000 é o da nossa versão OpenMP tal como está.** Com N = 3000, 3500 e 4000 ela perde tempo por causa da posição dos dados em memória (secção seguinte). Sem essa perda, estimamos que a GPU só compensaria a partir de cerca de 3500 átomos.
 
 ### Porque é que N = 4000 é mais lento do que N = 5000 no ARM
 
@@ -102,8 +102,21 @@ Teste `scripts/diag_omp_arm.sh` (job 2386384, 71 configurações, 3 repetições
 - **A causa é a posição em memória, não o tamanho.** N = 3750 e 4250 são normais, e N = 4000, entre os dois, é cerca de 43% mais lento. O excesso está no ciclo de pares, não na soma das cópias.
 - **Mecanismo provável.** O A64FX faz esperar uma leitura que pareça depender de uma escrita ainda em curso (*store fetch interlock*). Na primeira verificação compara só os bits 11 a 0 do endereço, e nas instruções `ld3d`/`st3d` compara linhas de cache inteiras de 256 bytes. Com D perto de um múltiplo de 4 KiB, a leitura de `r[j]` espera pela escrita da cópia de `a[]` da iteração anterior, e as divisões deixam de se sobrepor. Fonte: guia de programação do A64FX, da Fujitsu, secção *SFI*. Não medimos os contadores do processador.
 - **Muda com N** porque a cópia fica na pilha, num endereço que desce 24 bytes por átomo. O programa real tem outro D, e por isso os tamanhos lentos (3000, 3500 e 4000) não são exatamente os do teste.
-- **O varrimento no heap não chega como prova.** Usou desvios múltiplos de 4096 ou até 224 bytes, todos na zona lenta, e deu sempre lento, também com N = 5000. `scripts/diag_pos_arm.sh` cobre os 4 KiB e desloca `r[]` no programa real.
-- **Correção possível:** pôr a cópia de cada thread num buffer próprio, a 2 KiB de `r[]` módulo 4 KiB.
+- **O primeiro varrimento no heap não servia de prova:** usou só desvios na zona lenta. O teste seguinte cobre os 4 KiB.
+
+Confirmação no programa real, `scripts/diag_pos_arm.sh` (job 2386465, 3 repetições, 102 execuções validadas). Só se desloca `r[]` dentro de uma página de 4 KiB; os cálculos e o ciclo são os mesmos:
+
+| N | `r[]` numa posição boa | `r[]` numa posição má | Programa original |
+|--:|--:|--:|--:|
+| 4000 | 0,495 s | 0,66 s | 0,78 s (0,72 s no job 2385488) |
+| 5000 | 0,719 s | 0,98 s | 0,718 s |
+
+- **A posição em memória está confirmada como causa.** N = 4000 baixa para cerca de 0,50 s em 12 das 16 posições, e N = 5000 fica 36% mais lento nas posições más. O mecanismo exato continua a ser uma dedução.
+- **As zonas lentas ficam desfasadas como previsto:** 3840, 0 e 256 bytes com N = 4000, e 256, 512 e 768 com N = 5000. Mais 1000 átomos deslocam a cópia na pilha 24000 bytes, que são 576 bytes módulo 4 KiB.
+- **Com a cópia no heap e N fixo dá o mesmo:** 0,25 ns por par entre D = 640 e 3712 bytes, e 0,30 a 0,41 ns no resto (N = 4000).
+- **Os resultados com N = 5000 não são afetados:** o programa original está numa posição boa.
+- **Por explicar:** o original com N = 4000 é mais lento do que a pior das 16 posições testadas (passos de 256 bytes), e variou 9% entre repetições.
+- **Correção possível, não aplicada:** pôr a cópia de cada thread num buffer próprio, a 2 KiB de `r[]` módulo 4 KiB.
 
 ## Pormenores para a defesa
 
@@ -163,10 +176,9 @@ sbatch -A f202500010hpcvlabuminhog -p dev-a100-40 --cpus-per-task=1 -t 00:40:00 
 
 ## Falta
 
-1. Correr `scripts/diag_pos_arm.sh` em ARM, para confirmar no programa real a causa da anomalia com N = 4000.
-2. Roofline.
-3. Escolher a versão do `make run`, depois de medido o `t_total` do MPI com o `MPI_Init`. A omissão do `Makefile` ainda é `BS=256`.
-4. Escrever a secção do relatório e os slides.
+1. Roofline.
+2. Escolher a versão do `make run`, depois de medido o `t_total` do MPI com o `MPI_Init`. A omissão do `Makefile` ainda é `BS=256`.
+3. Escrever a secção do relatório e os slides.
 
 ## Medições com N pequeno
 
